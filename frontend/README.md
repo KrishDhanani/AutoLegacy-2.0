@@ -1,49 +1,38 @@
 # AutoLegacy frontend
 
-Imported from [Shreyasgowda6/AutoLegacy, frontend branch](https://github.com/Shreyasgowda6/AutoLegacy/tree/frontend), source commit `e5e3de2`. The Garage Handbook layout and logo are retained. Search, gap reports, expert interview capture, and the local review queue are connected to the backend. Search results show cited records rather than placeholder documents.
+The React frontend provides separate views for Explore, Ask, Experts, Expert Interview, and Knowledge Gaps. It uses the FastAPI backend for search, expert profiles, interview capture, approval, and gap reports.
 
-The original Garage Handbook style and related documents remain. The expert section now lists ten synthetic profiles and each can be selected for an interview. Feedback reports are saved through the backend; a no-information answer automatically opens the gap report. The sticky header and Explore navigation let you return to the page top.
+## Main workflows
 
-## Expert Interview
+1. **Ask:** Search approved knowledge. Answers show cited records; missing evidence can be reported as a gap.
+2. **Experts:** Browse profiles, add a local expert, or start an interview for a selected expert.
+3. **Expert Interview:** Write notes or record/upload audio, extract a draft, check and edit its fields, then submit it for review. A reviewer approves or rejects the pending record before search can use it.
+4. **Knowledge Gaps:** Clarify a reported issue, then link an approved knowledge record to resolve it. Resolved reports leave the active list.
 
-Choose Expert Interview in the header or Interview this expert in the directory. Select an expert, paste text or record/upload audio, extract structured knowledge, edit it, and choose Submit for review. The local review queue shows the complete fields and original transcript. Approve a pending record before search includes it. The reviewer name is an audit label, not authentication.
-
-## Knowledge Gaps
-
-The search page can ask one targeted clarification when a personal question lacks the vehicle or a retrieved case has incomplete evidence. The reply is sent with the original question; an unsupported follow-up ends with the normal knowledge-gap option. Interview extraction also lists missing vehicle, test, cause, or repair details and lets the interviewer add a real expert reply to the transcript before extracting again.
-
-The Knowledge Gaps page lists feedback reports. An expert can ask for clarification, the reporter can reply, and the expert can add a note. To resolve a report, search for an approved knowledge record and link it. If no record matches, the Other path opens interview capture; the new record must be reviewed before it can be linked. The picker searches across vehicles and problems rather than listing every record. This local demo has no accounts or notifications, so the reporter must return to the page to see a question.
-
-Recording requires browser and macOS microphone permission. If an embedded preview cannot request the microphone, open `http://127.0.0.1:5173/#interview` in Chrome or Safari. The UI now shows a permission-waiting state and specific denial/device errors. Install the updated backend requirements and restart the backend before using local transcription; the first use downloads a small Whisper model. Text capture does not need Whisper. Audio is temporarily processed on the backend and then deleted. See [AUDIO_PIPELINE.md](../AUDIO_PIPELINE.md) for the full flow.
+The bundled profiles and records are synthetic. The local demo has no accounts or notifications; reviewer names are audit labels rather than authentication.
 
 ## Run locally
 
-Keep Ollama running. In terminal 1:
+Start the backend first, then from `frontend/`:
 
-```powershell
-cd C:\Users\suhai\Desktop\AutoLegacy\backend
-python -m uvicorn app.main:app --reload --port 8000
+```sh
+npm ci
+npm run dev
 ```
 
-In terminal 2:
+Open the URL printed by Vite, normally <http://127.0.0.1:5173>. Vite proxies `/api` to `http://127.0.0.1:8000`. For another backend origin, copy `.env.example` to `.env`, set `VITE_API_BASE_URL`, and configure the backend CORS origin.
 
-```powershell
-cd C:\Users\suhai\Desktop\AutoLegacy\frontend
-npm.cmd ci
-npm.cmd run dev
+Browser microphone permission is needed for recording. Text interviews do not require microphone access. Audio is transcribed on the backend; see [AUDIO_PIPELINE.md](../AUDIO_PIPELINE.md).
+
+## Build
+
+```sh
+npx tsc --noEmit
+npm run build
 ```
 
-Open the URL printed by Vite (normally <http://localhost:5173>). Type a question and press Enter; the original mobile layout also exposes the search button. Initial model loading may take longer. Both the terminal CLI and frontend use the same JSON knowledge base and RAG backend.
+The production files are written to `dist/`. Production hosting needs an `/api` proxy to FastAPI or a configured `VITE_API_BASE_URL`. See [API_CONTRACT.md](../API_CONTRACT.md) for response shapes.
 
-Vite proxies `/api` to `http://127.0.0.1:8000`, so no frontend configuration is needed for local development. To use another backend, copy `.env.example` to `.env` and set `VITE_API_BASE_URL` to its origin, then restart Vite. The backend must allow that frontend origin through CORS when using a direct cross-origin URL.
+## Attribution
 
-## Verify/build
-
-```powershell
-npx.cmd tsc --noEmit
-npm.cmd run build
-```
-
-The production files are written to `dist/`. Production hosting must forward `/api` to FastAPI or build with `VITE_API_BASE_URL` set to the backend origin; the Vite dev proxy is only for local development. This task does not deploy the site.
-
-API shapes are defined in [API_CONTRACT.md](../API_CONTRACT.md). There is one demo knowledge base. Missing information returns the canonical no-information message and opens feedback; failed requests preserve the question for retry. Generated answers appear in the original answer card and contributors are resolved through the expert directory. Captured interviews remain synthetic demonstration records.
+The original frontend was imported from [Shreyasgowda6/AutoLegacy](https://github.com/Shreyasgowda6/AutoLegacy/tree/frontend) at commit `e5e3de2`. The current interface and connected workflows extend that team-built foundation.

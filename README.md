@@ -1,58 +1,82 @@
-# AutoLegacy — Demo RAG
+# AutoLegacy
 
-A basic local RAG pipeline for synthetic automotive knowledge:
+AutoLegacy is a local automotive knowledge demo. It captures workshop interviews, extracts reviewable case records, and answers questions from approved records with source references. When evidence is missing, users can report a knowledge gap and work through clarification and review.
 
-**JSON records → Ollama embeddings → cosine similarity retrieval → Ollama answer with sources**
+The current application is the improved **1.0 baseline** for AutoLegacy 2.0. The proposed dataset and gap-analysis work is described in [DATASET_PLAN.md](DATASET_PLAN.md); it is not yet part of the live search system.
 
-The backend uses `qwen3.5:9b` for answers and `bge-m3:latest` for embeddings. New interviews enter a local review queue before search uses them. The bundled records are synthetic demonstration examples.
+## Features
 
-## Run the complete app on macOS
+- Ask questions against approved JSON records using BGE-M3 embeddings and a local Qwen model.
+- Inspect the records cited by an answer; unsupported questions can be declined.
+- Capture an expert interview as text or audio, then review and edit the extracted fields.
+- Approve or reject submitted records before they become searchable.
+- Report knowledge gaps, request clarification, and resolve a gap by linking approved knowledge.
+- Add expert profiles to the local directory.
 
-Install Python 3, Node.js/npm, and Ollama, then run one command from this repository:
+The bundled expert profiles and knowledge records are synthetic demonstration data. This application does not provide verified repair advice.
+
+## Run locally
+
+On macOS, install Python 3, Node.js/npm, and Ollama. From the repository root:
 
 ```sh
 bash run-app.sh
 ```
 
-The launcher creates the backend environment, installs missing dependencies, downloads missing configured Ollama models, and starts Ollama (if needed), FastAPI, and Vite. Open <http://127.0.0.1:5173>. Keep the terminal open; press Ctrl+C to stop the processes started by the launcher. First-time setup may take several minutes.
+The launcher creates a Python environment, installs missing dependencies, checks the configured Ollama models, and starts the backend and frontend. Model downloads may take time on the first run. Open <http://127.0.0.1:5173> and press Ctrl+C in the terminal to stop the app.
 
-The commands below are available if you prefer running the services separately.
-
-In an activated Python environment:
+For separate services, create the Python environment and install dependencies first:
 
 ```sh
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m app.cli
+ollama pull qwen3.5:9b
+ollama pull bge-m3:latest
+python -m uvicorn app.main:app --port 8000
 ```
 
-Type questions in the terminal; type `exit` to stop. Ollama must be running with both configured models installed.
-
-The integrated React frontend lives in `frontend/`. Run the backend HTTP server in one terminal and Vite in another:
+In a second terminal:
 
 ```sh
-# Terminal 1, from the repository root
-cd backend
-source .venv/bin/activate
-python -m uvicorn app.main:app --reload --port 8000
-```
-
-```sh
-# Terminal 2, from the repository root
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open the Vite URL (normally http://localhost:5173). Search uses approved JSON knowledge; missing information opens a gap report. The Expert Interview page accepts text or audio, extracts a draft, and submits it for local review. Knowledge Gaps shows expert clarification questions and reporter replies. Install the backend requirements for local Whisper audio support.
+Ollama must be running for search answers and interview extraction. The backend also has a terminal interface: from `backend/`, run `python -m app.cli`.
 
-See [backend instructions](backend/README.md), [frontend instructions](frontend/README.md), and [the shared HTTP API contract](API_CONTRACT.md).
-# Temporary query history
+## Project layout
 
-Search requests through the app are appended locally to `backend/data/query_history.jsonl` after the backend processes them. Each line records the question, optional clarification reply, answer, cited source IDs, and any error type. The file is ignored by Git and can be removed when no longer needed. Restart the backend after changing this logging code.
+| Path | Purpose |
+| --- | --- |
+| `backend/app/` | FastAPI endpoints, RAG retrieval, interview capture, and storage |
+| `backend/data/knowledge_base.json` | Bundled synthetic knowledge used by search |
+| `backend/evaluation/` | Labeled retrieval cases |
+| `backend/tests/` | Backend tests |
+| `frontend/src/` | React interface |
+| `API_CONTRACT.md` | HTTP endpoint documentation |
+| `AUDIO_PIPELINE.md` | Audio capture and transcription flow |
 
+Generated embeddings, local feedback, query logs, uploaded audio, and model files are ignored by Git. Search queries are written to the local ignored `backend/data/query_history.jsonl` for debugging.
+
+## Verification
+
+```sh
+cd backend
+.venv/bin/python -m pytest -q
+.venv/bin/python -m evaluate
+```
+
+```sh
+cd frontend
+npm run build
+npx tsc --noEmit
+```
+
+The evaluation scores source retrieval on synthetic cases; it does not establish that generated answers are mechanically correct. See [SYSTEM_TEST_REPORT.md](SYSTEM_TEST_REPORT.md) for the 1.0 baseline and its limits.
 
 ## Project history
-AutoLegacy 1.0 was developed with my team. AutoLegacy 2.0 is my independent continuation of that project.
+
+AutoLegacy 1.0 was developed with a team. This repository is an independent continuation toward 2.0, with credit for the earlier work retained. The original frontend was imported from [Shreyasgowda6/AutoLegacy](https://github.com/Shreyasgowda6/AutoLegacy/tree/frontend) at commit `e5e3de2`. New 2.0 work should be identified separately from the team-built baseline.
