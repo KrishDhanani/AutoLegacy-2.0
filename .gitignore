@@ -1,0 +1,46 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+.aws/
+*.pem
+*.key
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+
+# Local knowledge storage and vector database
+chroma_db/
+backend/data/knowledge.json
+backend/data/embeddings.json
+backend/data/feedback.json
+backend/data/query_history.jsonl
+backend/evaluation/results/
+backend/.models/
+backend/uploads/
+backend/recordings/
+
+# Editor, OS, and log files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+backend/data/knowledge_base.local.json
+backend/data/F150_Vehicle_Repair_Samples.txt
