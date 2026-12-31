@@ -50,7 +50,7 @@ No body. **200**: array of approved records from `backend/data/knowledge_base.js
 Invoke-RestMethod http://localhost:8000/api/knowledge
 ```
 
-`GET /api/knowledge/search?q=headlight` returns up to 20 matching approved-record summaries (`id`, `problem`, `vehicle_make`, `vehicle_model`). A blank query returns an empty list. `GET /api/knowledge/{record_id}` returns one approved-record summary or 404. These endpoints support the Knowledge Gaps record picker without listing every record or exposing interview transcripts.
+`GET /api/knowledge/search?q=headlight` returns up to 20 matching approved-record summaries (`id`, `problem`, `vehicle_make`, `vehicle_model`). Optional `source_case_id` limits results to interviews linked to that case. A blank query returns an empty list. `GET /api/knowledge/{record_id}` returns one approved-record summary or 404. These endpoints support the Knowledge Gaps record picker without listing every record or exposing interview transcripts.
 
 ## GET /api/health
 

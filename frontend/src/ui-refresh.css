@@ -161,6 +161,10 @@ body { background: #f4f3ee; }
 .gap-status-resolved { background: #e1f3e7; color: #2e7143; }
 .gap-status-dismissed { background: #eceff1; color: #596a73; }
 .knowledge-search-results .secondary { background: #f4f8f7; border-color: #d7e5e3; }
+.knowledge-other-option { justify-self: start; text-align: left; white-space: normal; }
+.knowledge-other-state { max-width: 700px; padding: 18px; border: 1px solid #e8cdbb; border-radius: 8px; background: #fff7f0; }
+.knowledge-other-state p { margin: 8px 0 0; }
+.knowledge-other-state .review-actions { margin-top: 16px; }
 .gap-dashboard { display: grid; gap: 18px; margin: 24px 0; }
 .gap-dashboard-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .gap-dashboard-stats button { display: grid; gap: 4px; text-align: left; padding: 18px; border: 1px solid #dce5e7; border-radius: 10px; background: white; color: #355361; cursor: pointer; }

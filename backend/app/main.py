@@ -252,12 +252,15 @@ def create_app(settings=None, rag=None):
         return result
 
     @app.get('/api/knowledge/search', response_model=list[KnowledgeOption])
-    def search_knowledge(q: str = Query(default='', max_length=100)):
+    def search_knowledge(q: str = Query(default='', max_length=100),
+                         source_case_id: str | None = Query(default=None, max_length=200)):
         terms = q.casefold().split()
         if not terms:
             return []
         matches = []
         for record in engine.records():
+            if source_case_id and record.source_case_id != source_case_id:
+                continue
             label = ' '.join(filter(None, [record.vehicle_make, record.vehicle_model, record.problem]))
             if all(term in label.casefold() for term in terms):
                 matches.append((not label.casefold().startswith(q.casefold()), label.casefold(), record.id, record))

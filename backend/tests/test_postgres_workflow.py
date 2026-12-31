@@ -573,6 +573,15 @@ def test_automatic_gap_question_review_and_dashboard(postgres_app):
             'decision': 'approved', 'reviewer': 'Local reviewer',
         })
         assert approved.status_code == 200, approved.text
+        search = client.get('/api/knowledge/search', params={'q': 'Terrain stalls'})
+        assert [item['id'] for item in search.json()] == [saved.json()['id']]
+        linked_search = client.get('/api/knowledge/search', params={
+            'q': 'Terrain stalls', 'source_case_id': 'incident-1',
+        })
+        assert [item['id'] for item in linked_search.json()] == [saved.json()['id']]
+        assert client.get('/api/knowledge/search', params={
+            'q': 'Terrain stalls', 'source_case_id': 'another-case',
+        }).json() == []
         resolved = client.get('/api/feedback').json()[0]
         assert resolved['status'] == 'resolved' and resolved['linked_knowledge_id'] == saved.json()['id']
         assert client.get('/api/gaps/dashboard').json()['statuses']['resolved'] == 1

@@ -127,7 +127,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   health: () => request<Health>('/api/health'),
   knowledge: () => request<Knowledge[]>('/api/knowledge'),
-  searchKnowledge: (query: string) => request<KnowledgeOption[]>(`/api/knowledge/search?q=${encodeURIComponent(query)}`),
+  searchKnowledge: (query: string, sourceCaseId?: string | null) => {
+    const params = new URLSearchParams({ q: query });
+    if (sourceCaseId) params.set('source_case_id', sourceCaseId);
+    return request<KnowledgeOption[]>(`/api/knowledge/search?${params}`);
+  },
   knowledgeOption: (id: string) => request<KnowledgeOption>(`/api/knowledge/${encodeURIComponent(id)}`),
   sourceCaseSummary: () => request<SourceCaseSummary>('/api/source-cases/summary'),
   importSourceFile: (collection: string, relativePath: string, file: File) => {

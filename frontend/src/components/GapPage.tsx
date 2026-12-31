@@ -12,6 +12,7 @@ function GapCard({ gap, update, navigate, openCase, openInterview }: { gap: GapR
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<KnowledgeOption[]>([]);
   const [selected, setSelected] = useState<KnowledgeOption | null>(null);
+  const [otherSelected, setOtherSelected] = useState(false);
   const [linkedTitle, setLinkedTitle] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -21,16 +22,16 @@ function GapCard({ gap, update, navigate, openCase, openInterview }: { gap: GapR
     api.knowledgeOption(gap.linked_knowledge_id).then(item => setLinkedTitle(item.problem)).catch(() => setLinkedTitle(gap.linked_knowledge_id || ''));
   }, [gap.linked_knowledge_id]);
   useEffect(() => {
-    if (selected || query.trim().length < 2) { setResults([]); setSearchBusy(false); return; }
+    if (selected || otherSelected || query.trim().length < 2) { setResults([]); setSearchBusy(false); return; }
     setResults([]); setSearchBusy(true);
     let active = true;
     const timer = window.setTimeout(() => {
-      api.searchKnowledge(query.trim()).then(items => { if (active) setResults(items); })
+      api.searchKnowledge(query.trim(), gap.source_case_id).then(items => { if (active) setResults(items); })
         .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : 'Could not search approved records.'); })
         .finally(() => { if (active) setSearchBusy(false); });
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [query, selected]);
+  }, [query, selected, otherSelected, gap.source_case_id]);
   async function act(action: GapAction['action']) {
     setBusy(true); setError('');
     try {
@@ -50,24 +51,28 @@ function GapCard({ gap, update, navigate, openCase, openInterview }: { gap: GapR
     {gap.linked_knowledge_id && <p><strong>Linked knowledge:</strong> {linkedTitle || gap.linked_knowledge_id}</p>}
     {!['resolved', 'dismissed'].includes(gap.status) && <div className="gap-actions">
       <label>{gap.status === 'awaiting_clarification' ? 'Your clarification' : 'Expert question or note'}<textarea rows={3} value={text} onChange={event => setText(event.target.value)} placeholder={gap.status === 'awaiting_clarification' ? 'Answer the expert’s question' : 'Ask for a missing detail or record what needs review'}/></label>
+      {gap.source_case_id && <p className="field-hint">Messages here do not change the source case or create approved knowledge. Record new expert findings in a linked interview.</p>}
       {gap.status === 'awaiting_clarification' ? <button className="primary" disabled={busy || !text.trim()} onClick={() => act('reply')}>Send clarification</button> : <div className="review-actions">
         <button className="secondary" disabled={busy || !text.trim()} onClick={() => act('ask_clarification')}>Ask for clarification</button>
         {gap.status === 'open' && <button className="secondary" disabled={busy || !text.trim()} onClick={() => act('add_expert_note')}>Add expert note</button>}
       </div>}
       {gap.status !== 'awaiting_clarification' && <div className="gap-resolution">
+        <p className="field-hint">{gap.source_case_id ? 'Choose only an approved interview linked to this source case. A qualifying approval normally closes this gap automatically.' : 'Link a relevant approved record to close this report and keep its answer in the resolved history.'}</p>
         <label>Approved knowledge record
-          <input value={query} onChange={event => { setQuery(event.target.value); setSelected(null); setLinked(''); }} placeholder="Search vehicle or problem" aria-label="Search approved knowledge records" autoComplete="off" />
+          <input value={query} onChange={event => { setQuery(event.target.value); setSelected(null); setOtherSelected(false); setLinked(''); }} placeholder="Search vehicle or problem" aria-label="Search approved knowledge records" autoComplete="off" />
         </label>
         {selected && <p className="field-hint">Selected: {[selected.vehicle_make, selected.vehicle_model, selected.problem].filter(Boolean).join(' · ')}</p>}
-        {!selected && query.trim().length >= 2 && <div className="knowledge-search-results" role="group" aria-label="Matching approved records">
+        {!selected && !otherSelected && query.trim().length >= 2 && <div className="knowledge-search-results" role="group" aria-label="Matching approved records">
           {searchBusy && <p>Searching…</p>}
           {!searchBusy && !results.length && <p>No matching approved records.</p>}
-          {!searchBusy && results.map(item => <button type="button" className="secondary" key={item.id} onClick={() => { setSelected(item); setLinked(item.id); setQuery([item.vehicle_make, item.vehicle_model, item.problem].filter(Boolean).join(' · ')); }}>
+          {!searchBusy && results.map(item => <button type="button" className="secondary" key={item.id} onClick={() => { setSelected(item); setOtherSelected(false); setLinked(item.id); setQuery([item.vehicle_make, item.vehicle_model, item.problem].filter(Boolean).join(' · ')); }}>
             {[item.vehicle_make, item.vehicle_model, item.problem].filter(Boolean).join(' · ')}
           </button>)}
         </div>}
+        {!otherSelected && <button type="button" className="secondary knowledge-other-option" onClick={() => { setOtherSelected(true); setSelected(null); setLinked(''); }}>Other — no suitable approved record</button>}
+        {otherSelected && <div className="knowledge-other-state" role="status"><strong>Other: no approved answer selected.</strong><p>This gap stays open. Capture the expert’s tests, observed results, confirmed cause, and repair, then submit that interview for review. A note or clarification message alone cannot resolve it.</p><div className="review-actions"><button type="button" className="primary" onClick={() => gap.source_case_id ? openInterview({ id: gap.source_case_id, label: gap.topic }) : navigate('interview')}>{gap.source_case_id ? 'Capture linked interview →' : 'Capture interview →'}</button><button type="button" className="secondary" onClick={() => { setOtherSelected(false); setQuery(''); }}>Search approved records again</button></div></div>}
         <button className="primary" disabled={busy || !linked} onClick={() => act('resolve')}>Link and resolve</button>
-        <div className="knowledge-other"><strong>Other / no matching record?</strong> {gap.source_case_id ? 'Capture an interview linked to this case and submit it for approval.' : 'Capture a new interview, have it reviewed, then return to link its approved record.'} <button type="button" className="text-button" onClick={() => gap.source_case_id ? openInterview({ id: gap.source_case_id, label: gap.topic }) : navigate('interview')}>Capture knowledge</button></div>
+        {!otherSelected && <p className="field-hint">Link and resolve marks this report answered and records which approved case supports it. It does not edit the case or train the model.</p>}
       </div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>}
