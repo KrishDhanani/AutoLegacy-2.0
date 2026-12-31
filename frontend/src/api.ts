@@ -137,6 +137,7 @@ export const api = {
     return request<CsvImportJob>('/api/intake/csv-jobs', { method: 'POST', body: data });
   },
   csvImportJob: (id: string) => request<CsvImportJob>(`/api/intake/csv-jobs/${encodeURIComponent(id)}`),
+  csvImportJobs: () => request<CsvImportJob[]>('/api/intake/csv-jobs'),
   uploadedCollections: () => request<UploadedCollection[]>('/api/intake/collections'),
   uploadedFile: (id: string) => request<UploadedFileDetail>(`/api/intake/files/${encodeURIComponent(id)}`),
   editUploadedText: (id: string, text: string, expectedHash: string) =>

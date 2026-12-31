@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 
 from app.db import connect
 from app.folder_intake import (EXTRACTION_INSTRUCTION, ExtractedCase, dataset_slug,
-                               fill_subject_gaps, read_units, safe_path, verified_fields)
+                               apply_csv_columns, csv_column_roles, fill_subject_gaps,
+                               read_units, safe_path, verified_fields)
 
 log = logging.getLogger(__name__)
 _model_slot = Semaphore(1)
@@ -32,6 +33,17 @@ def job_status(job_id):
     if not row:
         raise HTTPException(404, 'CSV import job not found')
     return _status(row)
+
+
+def recent_jobs():
+    with connect() as conn:
+        rows = conn.execute('''
+            SELECT j.id, f.dataset_slug, f.relative_path, j.status,
+                   j.total_units, j.completed_units, j.error
+            FROM intake_jobs j JOIN ingested_files f ON f.id = j.ingested_file_id
+            ORDER BY j.created_at DESC LIMIT 10
+        ''').fetchall()
+    return [_status(row) for row in rows]
 
 
 def enqueue_csv(*, collection, relative_path, data, ollama,
@@ -149,6 +161,7 @@ def _process(conn, job_id, ollama):
         return
     file_id, slug, path, text_content, completed, _ = row
     _, units = read_units(path, text_content.encode('utf-8'))
+    roles = csv_column_roles(units[0][0], ollama)
     conn.execute("UPDATE intake_jobs SET status = 'running', updated_at = now() WHERE id = %s", (job_id,))
     for unit_index in range(completed + 1, len(units) + 1):
         unit, _ = units[unit_index - 1]
@@ -156,6 +169,7 @@ def _process(conn, job_id, ollama):
             case = ollama.structured(ExtractedCase, EXTRACTION_INSTRUCTION,
                                      'SOURCE TEXT:\n' + unit, num_predict=2048)
             fields = fill_subject_gaps(verified_fields(case, unit), unit, ollama)
+            fields = apply_csv_columns(fields, unit, roles)
             fields['source_location'] = {'path': path, 'section': unit_index, 'case': 1}
             if not fields['reported_problem']:
                 fields['extraction_warning'] = 'The model did not provide a supported reported problem. Review the original text.'

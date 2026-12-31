@@ -106,6 +106,12 @@ def create_app(settings=None, rag=None):
         from app.intake_jobs import job_status
         return job_status(job_id)
 
+    @app.get('/api/intake/csv-jobs')
+    def intake_csv_jobs():
+        require_source_store()
+        from app.intake_jobs import recent_jobs
+        return recent_jobs()
+
     @app.get('/api/intake/collections')
     def intake_collections():
         require_source_store()

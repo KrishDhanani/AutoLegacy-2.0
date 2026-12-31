@@ -48,3 +48,4 @@ backend/data/F150_Vehicle_Repair_Samples.txt
 backend/data/COMPLAINTS_RECEIVED_*.txt
 backend/data/CMPL.txt
 backend/data/*_combined.norm
+backend/data/dataset_with_expert_solutions.csv

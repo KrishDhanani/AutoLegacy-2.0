@@ -4,8 +4,9 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from app.folder_intake import (ExtractedCase, QuotedValue, SubjectEvidence,
-                               fill_subject_gaps, read_units, safe_path, verified_fields)
+from app.folder_intake import (CsvColumnRoles, ExtractedCase, QuotedValue, SubjectEvidence,
+                               apply_csv_columns, csv_column_roles, fill_subject_gaps,
+                               read_units, safe_path, verified_fields)
 
 
 def q(value, quote):
@@ -46,6 +47,29 @@ def test_csv_accepts_1000_rows_but_rejects_1001():
     assert len(units) == 1000
     with pytest.raises(HTTPException, match='1000-section limit'):
         read_units('work.csv', (rows + 'One more\n').encode())
+
+
+def test_csv_header_mapping_keeps_explicit_problem_and_full_make():
+    unit = json.dumps({'COMMON PROBLEM': 'Brake noise', 'VEHICLE COMPANY': 'Maruti Suzuki',
+                       'SOLUTION USED': 'Brake pad replacement'})
+
+    class FakeModel:
+        def structured(self, schema, instruction, payload, num_predict):
+            assert schema is CsvColumnRoles
+            return CsvColumnRoles(reported_problem='COMMON PROBLEM', make='VEHICLE COMPANY',
+                                  repair='SOLUTION USED')
+
+    roles = csv_column_roles(unit, FakeModel())
+    fields = verified_fields(ExtractedCase(
+        reported_problem=q('Noise', 'Brake noise'),
+        make=q('Maruti', 'Maruti'), model=q('Suzuki', 'Suzuki')),
+        unit)
+    fields = apply_csv_columns(fields, unit, roles)
+    assert fields['reported_problem'] == 'Brake noise'
+    assert fields['subject']['make'] == 'Maruti Suzuki'
+    assert fields['subject']['model'] is None
+    assert fields['repair'] == 'Brake pad replacement'
+    assert fields['field_evidence']['repair'] == ['Brake pad replacement']
 
 
 def test_text_units_have_no_page_number():

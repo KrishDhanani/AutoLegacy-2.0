@@ -54,6 +54,13 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
 
   useEffect(() => {
     let active = true;
+    api.csvImportJobs().then(jobs => {
+      if (active) setCsvJobs(current => {
+        const byId = new Map(current.map(job => [job.id, job]));
+        jobs.forEach(job => byId.set(job.id, job));
+        return [...byId.values()];
+      });
+    }).catch(() => { /* The individual upload will show its own error. */ });
     async function refresh() {
       const pending = savedJobs().filter(job => job.id && (job.status === 'queued' || job.status === 'running'));
       if (!pending.length) return;

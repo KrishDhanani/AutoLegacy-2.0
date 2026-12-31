@@ -19,7 +19,7 @@ from app.main import create_app
 from app.rag import case_clarification
 from app.schemas import ChatRequest, ClarificationTurn, ExtractedKnowledge, GroundedAnswer, Knowledge
 from app.source_import import common_case, import_cases
-from app.folder_intake import ExtractedCase, QuotedValue, SubjectEvidence
+from app.folder_intake import CsvColumnRoles, ExtractedCase, QuotedValue, SubjectEvidence
 
 
 class FakeOllama:
@@ -51,6 +51,8 @@ class FakeOllama:
         return None
 
     def structured(self, schema, instruction, payload, num_predict=1024):
+        if schema is CsvColumnRoles:
+            return CsvColumnRoles(reported_problem='note')
         if schema is SubjectEvidence:
             return SubjectEvidence(subject_quote='GMC Terrain', make='GMC', model='Terrain',
                                    year='', component_quote='engine')
@@ -214,6 +216,7 @@ def test_csv_import_runs_in_background_and_tracks_rows(postgres_app):
         assert response.status_code == 200, response.text
         job = response.json()
         assert job['total_rows'] == 2 and job['id']
+        assert any(item['id'] == job['id'] for item in client.get('/api/intake/csv-jobs').json())
         for _ in range(50):
             job = client.get('/api/intake/csv-jobs/' + job['id']).json()
             if job['status'] in {'complete', 'failed'}:
