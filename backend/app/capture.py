@@ -15,6 +15,22 @@ from app.storage import read_json, write_json
 from app.rag import topic_terms
 
 
+def validate_expert_photo(photo):
+    if photo:
+        try:
+            header, encoded = photo.split(',', 1)
+            if header not in {'data:image/jpeg;base64', 'data:image/png;base64', 'data:image/webp;base64'}:
+                raise ValueError('Unsupported image type')
+            if len(encoded) > 700_000:
+                raise ValueError('Image too large')
+            image = base64.b64decode(encoded, validate=True)
+            valid = (header == 'data:image/jpeg;base64' and image.startswith(b'\xff\xd8\xff')) or (header == 'data:image/png;base64' and image.startswith(b'\x89PNG\r\n\x1a\n')) or (header == 'data:image/webp;base64' and image.startswith(b'RIFF') and image[8:12] == b'WEBP')
+            if not valid or len(image) > 512_000:
+                raise ValueError('Invalid or oversized image')
+        except (ValueError, binascii.Error):
+            raise HTTPException(422, 'Use a JPEG, PNG, or WebP photo under 500 KB')
+
+
 class Capture:
     def __init__(self, engine):
         self.engine = engine
@@ -24,19 +40,7 @@ class Capture:
 
     def create_expert(self, request):
         photo = request.photo
-        if photo:
-            try:
-                header, encoded = photo.split(',', 1)
-                if header not in {'data:image/jpeg;base64', 'data:image/png;base64', 'data:image/webp;base64'}:
-                    raise ValueError('Unsupported image type')
-                if len(encoded) > 700_000:
-                    raise ValueError('Image too large')
-                image = base64.b64decode(encoded, validate=True)
-                valid = (header == 'data:image/jpeg;base64' and image.startswith(b'\xff\xd8\xff')) or (header == 'data:image/png;base64' and image.startswith(b'\x89PNG\r\n\x1a\n')) or (header == 'data:image/webp;base64' and image.startswith(b'RIFF') and image[8:12] == b'WEBP')
-                if not valid or len(image) > 512_000:
-                    raise ValueError('Invalid or oversized image')
-            except (ValueError, binascii.Error):
-                raise HTTPException(422, 'Use a JPEG, PNG, or WebP photo under 500 KB')
+        validate_expert_photo(photo)
         expert = Expert(id=str(uuid4()), name=request.name.strip(), specialty=request.specialty.strip(),
                         experience_years=request.experience_years, bio=request.bio.strip(), synthetic=False, photo=photo)
         with self.engine.lock:
@@ -83,6 +87,7 @@ class Capture:
         record = Knowledge(id=str(uuid4()), expert_id=expert.id, expert_name=expert.name,
                            experience_years=expert.experience_years, original_transcript=request.transcript,
                            domain='Automotive', category=expert.specialty, review_status='pending',
+                           source_type='synthetic' if expert.synthetic else 'real',
                            **request.knowledge.model_dump())
         with self.engine.lock:
             records = self.engine.records(include_pending=True)

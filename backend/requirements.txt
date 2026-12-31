@@ -7,3 +7,5 @@ pytest==9.2.0
 python-multipart>=0.0.20,<1
 faster-whisper>=1.2,<2
 av>=11,<19
+psycopg[binary]>=3.2,<4
+pypdf>=6.0,<7

@@ -96,6 +96,22 @@ Body: `{"expert_id":"expert-01","transcript":"Original text","knowledge":{...}}`
 
 `GET /api/knowledge/pending` lists pending records. `POST /api/knowledge/{record_id}/review` accepts `{"decision":"approved","reviewer":"Reviewer name"}` or `rejected`. Approved records enter search on the next query. The reviewer name is an audit label, not authentication.
 
+### Imported source-case triage (PostgreSQL mode)
+
+`POST /api/intake/file` accepts multipart `collection`, relative `relative_path`, and `file`. It reads a supported document with the local Ollama model and returns `{path, dataset_slug, status, cases, case_ids}`. Status is `imported` or `unchanged`; unsupported or unreadable files return **422**, oversized files **413**, and changes to a corrected, triaged, or linked file **409**. Uploaded cases remain unreviewed and outside approved search.
+
+`GET /api/intake/collections` lists uploaded collections, nested file paths, hashes, case counts, and linked record counts. `GET /api/intake/files/{file_id}` returns one file's stored text (except PDFs) for editing. `PUT /api/intake/files/{file_id}/text` accepts `{text, expected_hash}` for `.txt`, `.md`, `.csv`, and `.json`; `POST /api/intake/files/{file_id}/replace` accepts multipart `file` and `expected_hash` with the same extension. Both re-extract the file. A stale hash returns **409**. `DELETE /api/intake/files/{file_id}`, `DELETE /api/intake/collections/{slug}/folder?path=...`, and `DELETE /api/intake/collections/{slug}` remove the selected uploads. Edit, replace, and delete also remove derived source cases, linked knowledge and passages, review history, and linked gaps. Replacement creates fresh unreviewed cases.
+
+`GET /api/source-cases/summary` returns counts by triage status and dataset. `GET /api/source-cases` lists cases with optional `dataset`, `status`, and `q` filters and `limit` (1–50) and `offset` paging. `GET /api/source-cases/{case_id}` returns the original text, common extracted fields, current triage decision, and linked interview records.
+
+`POST /api/source-cases/{case_id}/triage` accepts `{"status":"needs_review","reviewer":"Reviewer name","note":"Missing test result"}`. Status may also be `reviewed` or `rejected`; `needs_review` and `rejected` require a note. Decisions are audited. `reviewed` means the imported source was triaged, **not** that its repair is verified or searchable. These endpoints return **409** in JSON storage mode.
+
+`POST /api/source-cases/{case_id}/fields` accepts `{field_name, value, quote, reviewer, append}` to correct one field. An exact supporting quote from the source is required for a nonempty value. `append` adds one item to a list field. Each correction is audited and does not approve the case for search.
+
+`POST /api/knowledge` may include an optional `source_case_id` to link a new expert interview to a triaged automotive source case. The new transcript is extracted and saved as **pending** knowledge. Source text does not become an approved answer through this link. Unknown, unreviewed, rejected, or industrial source cases are not eligible.
+
+`POST /api/chat` source objects may contain `related_file_name`, `related_file_path`, `related_file_page`, and `related_file_section` when the approved interview record links to an uploaded source case. A PDF page number is reported only if it was captured during import; other files use a section number.
+
 ## POST /api/transcribe
 
 Multipart `file`. WAV, MP3, M4A, WebM, Ogg and MP4 supported; maximum 25 MB and five minutes. Returns `{"text":"Interview transcription"}`. Uses faster-whisper locally on CPU; first use downloads the configured model. Temporary audio is deleted after processing. **413** size/duration, **415** unsupported format, **422** invalid/empty/no-speech audio, **503** missing dependency/model failure.

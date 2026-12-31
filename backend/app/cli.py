@@ -17,22 +17,31 @@ def show(engine, question):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Ask questions using the synthetic JSON knowledge base and local Ollama.')
+    parser = argparse.ArgumentParser(description='Ask questions using AutoLegacy knowledge and local Ollama.')
     parser.add_argument('command', nargs='?', choices=['index', 'ask'])
     parser.add_argument('question', nargs='?')
     args = parser.parse_args()
-    engine = RAG(load_settings())
+    settings = load_settings()
+    if settings.storage_backend == 'postgres':
+        from app.db_retrieval import PostgresRAG
+        engine = PostgresRAG(settings)
+    else:
+        engine = RAG(settings)
     try:
         if args.command == 'index':
-            print('Indexing JSON knowledge...', flush=True)
-            records, _ = engine.index(force=True)
-            print(f'Indexed {len(records)} JSON knowledge records.')
+            if settings.storage_backend == 'postgres':
+                added, skipped = engine.database.index()
+                print(f'PostgreSQL passages: {added} embedded, {skipped} already current.')
+            else:
+                print('Indexing JSON knowledge...', flush=True)
+                records, _ = engine.index(force=True)
+                print(f'Indexed {len(records)} JSON knowledge records.')
         elif args.command == 'ask':
             if not args.question:
                 parser.error('Provide a question: python -m app.cli ask "your question"')
             show(engine, args.question)
         else:
-            print('AutoLegacy demo RAG - synthetic knowledge, local Ollama. Type exit to quit.')
+            print(f'AutoLegacy demo RAG - {settings.storage_backend} storage, local Ollama. Type exit to quit.')
             while True:
                 question = input('\nYou: ').strip()
                 if question.lower() in {'exit', 'quit'}:

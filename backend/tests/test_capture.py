@@ -67,6 +67,38 @@ def test_new_expert_is_saved_and_available_for_interviews(rag, tmp_path):
         assert Capture(rag).expert(expert['id']).name == 'Alex Morgan'
 
 
+def test_expert_profile_shows_only_approved_knowledge_and_its_resolved_gaps(rag):
+    rag.settings.knowledge_path.write_text(json.dumps([
+        {'id': 'approved-one', 'expert_id': 'expert-01', 'problem': 'Starter fault',
+         'vehicle_make': 'Ford', 'vehicle_model': 'Focus',
+         'confirmed_cause': 'Loose starter connection', 'solution': 'Secured the connection',
+         'original_transcript': 'Private interview text', 'review_status': 'approved'},
+        {'id': 'approved-two', 'expert_id': 'expert-02', 'problem': 'Cooling fan fault',
+         'review_status': 'approved'},
+        {'id': 'pending', 'expert_id': 'expert-01', 'problem': 'Unreviewed fault',
+         'review_status': 'pending'},
+    ]))
+    rag.settings.feedback_path.write_text(json.dumps([
+        {'id': 'gap-one', 'question': 'Why will my Focus not start?', 'topic': 'Starting',
+         'details': 'Starter issue', 'email': 'private@example.com', 'status': 'resolved',
+         'linked_knowledge_id': 'approved-one', 'created_at': '2026-12-30T00:00:00Z'},
+        {'id': 'gap-two', 'question': 'Why did the fan stop?', 'topic': 'Cooling',
+         'details': 'Fan issue', 'status': 'resolved',
+         'linked_knowledge_id': 'approved-two', 'created_at': '2026-12-30T00:00:00Z'},
+    ]))
+    with TestClient(create_app(rag.settings, rag)) as client:
+        response = client.get('/api/experts/expert-01/profile')
+        assert response.status_code == 200
+        profile = response.json()
+        assert profile['expert']['name'] == 'James Miller'
+        assert [item['id'] for item in profile['knowledge']] == ['approved-one']
+        assert profile['knowledge'][0]['solution'] == 'Secured the connection'
+        assert 'original_transcript' not in profile['knowledge'][0]
+        assert [item['id'] for item in profile['resolved_gaps']] == ['gap-one']
+        assert 'email' not in profile['resolved_gaps'][0]
+        assert client.get('/api/experts/unknown/profile').status_code == 404
+
+
 def test_approved_knowledge_search_is_filtered_and_returns_summaries(rag):
     rag.settings.knowledge_path.write_text(json.dumps([
         {'id': 'approved', 'problem': 'Headlight fault', 'vehicle_make': 'BMW', 'vehicle_model': 'M5',

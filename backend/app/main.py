@@ -1,28 +1,36 @@
 import logging
 import json
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from threading import Lock
 
-from fastapi import FastAPI, UploadFile, File, Query, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.config import load_settings
 from app.ollama import OllamaError
 from app.rag import RAG
 from app.capture import Capture, Transcriber
-from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, InterviewInput, SaveKnowledge, KnowledgeReview
+from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, ExpertProfile, ExpertKnowledgeSummary, ExpertResolvedGap, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, InterviewInput, SaveKnowledge, KnowledgeReview, SourceCaseStatus, SourceCasePage, SourceCaseSummary, SourceCaseDetail, SourceCaseTriage, SourceCaseFieldCorrection, FileTextEdit
 
 
 def create_app(settings=None, rag=None):
     settings = settings or load_settings()
-    engine = rag or RAG(settings)
-    capture = Capture(engine)
+    if settings.storage_backend == 'postgres':
+        from app.db_retrieval import PostgresRAG
+        from app.postgres_capture import PostgresCapture
+        engine = rag or PostgresRAG(settings)
+        capture = PostgresCapture(engine)
+    else:
+        engine = rag or RAG(settings)
+        capture = Capture(engine)
     audio = Transcriber(settings)
     query_log_lock = Lock()
-    app = FastAPI(title='AutoLegacy Demo RAG', version='0.3.0', description='Capture expert knowledge and retrieve grounded answers from JSON.')
+    app = FastAPI(title='AutoLegacy Demo RAG', version='0.3.0', description='Capture expert knowledge and retrieve grounded answers.')
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
-                       allow_methods=['GET', 'POST'], allow_headers=['Content-Type'])
+                       allow_methods=['GET', 'POST', 'PUT', 'DELETE'], allow_headers=['Content-Type'])
 
     @app.exception_handler(OllamaError)
     async def ollama_error(request, exc):
@@ -31,16 +39,142 @@ def create_app(settings=None, rag=None):
     @app.exception_handler(Exception)
     async def backend_error(request, exc):
         logging.getLogger(__name__).exception('RAG request failed')
-        return JSONResponse(status_code=500, content={'detail': 'Could not read or index the JSON knowledge base. Check backend logs.'})
+        return JSONResponse(status_code=500, content={'detail': 'Could not process the knowledge request. Check backend logs.'})
 
     @app.get('/api/health')
     def health():
+        if settings.storage_backend == 'postgres':
+            from app.db import connect
+            try:
+                with connect() as conn:
+                    conn.execute('SELECT 1')
+            except Exception as exc:
+                raise HTTPException(503, 'PostgreSQL is unavailable') from exc
         return {'status': 'ok', 'chat_model': settings.chat_model, 'embedding_model': settings.embedding_model,
-                'retrieval_method': settings.retrieval_method, 'query_expansion': settings.query_expansion}
+                'retrieval_method': settings.retrieval_method, 'query_expansion': settings.query_expansion,
+                'storage_backend': settings.storage_backend}
 
     @app.get('/api/knowledge', response_model=list[Knowledge])
     def knowledge():
         return engine.records()
+
+    def require_source_store():
+        if settings.storage_backend != 'postgres':
+            raise HTTPException(409, 'Source case triage requires PostgreSQL mode')
+
+    @app.post('/api/intake/file')
+    async def intake_file(collection: str = Form(..., min_length=2, max_length=100),
+                          relative_path: str = Form(..., min_length=1, max_length=400),
+                          file: UploadFile = File(...)):
+        require_source_store()
+        from app.folder_intake import MAX_BYTES, ingest_file
+        data = await file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        return await run_in_threadpool(ingest_file, collection=collection,
+                                       relative_path=relative_path, data=data,
+                                       ollama=engine.ollama)
+
+    @app.get('/api/intake/collections')
+    def intake_collections():
+        require_source_store()
+        from app.file_store import collections
+        return collections()
+
+    @app.get('/api/intake/files/{file_id}')
+    def intake_file_detail(file_id: str):
+        require_source_store()
+        from app.file_store import file_detail
+        return file_detail(file_id)
+
+    @app.put('/api/intake/files/{file_id}/text')
+    async def edit_intake_text(file_id: str, request: FileTextEdit):
+        require_source_store()
+        from app.db import connect
+        from app.file_store import replace_file
+        with connect() as conn:
+            row = conn.execute('SELECT file_type FROM ingested_files WHERE id = %s', (file_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Uploaded file not found')
+        if row[0] not in {'.txt', '.md', '.csv', '.json'}:
+            raise HTTPException(422, 'Edit PDFs by uploading a replacement file')
+        data = request.text.encode('utf-8')
+        from app.folder_intake import MAX_BYTES
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        return await run_in_threadpool(replace_file, file_id, data, engine.ollama,
+                                       request.expected_hash)
+
+    @app.post('/api/intake/files/{file_id}/replace')
+    async def replace_intake_file(file_id: str, expected_hash: str = Form(...),
+                                  file: UploadFile = File(...)):
+        require_source_store()
+        from app.db import connect
+        from app.folder_intake import MAX_BYTES
+        from app.file_store import replace_file
+        with connect() as conn:
+            row = conn.execute('SELECT relative_path FROM ingested_files WHERE id = %s',
+                               (file_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Uploaded file not found')
+        if not file.filename or PurePosixPath(file.filename).suffix.lower() != PurePosixPath(row[0]).suffix.lower():
+            raise HTTPException(422, 'Choose a replacement with the same file type')
+        data = await file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        return await run_in_threadpool(replace_file, file_id, data, engine.ollama, expected_hash)
+
+    @app.delete('/api/intake/files/{file_id}')
+    def remove_intake_file(file_id: str):
+        require_source_store()
+        from app.file_store import delete_file
+        return delete_file(file_id)
+
+    @app.delete('/api/intake/collections/{slug}/folder')
+    def remove_intake_folder(slug: str, path: str = Query(min_length=1, max_length=400)):
+        require_source_store()
+        from app.file_store import delete_folder
+        return delete_folder(slug, path)
+
+    @app.delete('/api/intake/collections/{slug}')
+    def remove_intake_collection(slug: str):
+        require_source_store()
+        from app.file_store import delete_collection
+        return delete_collection(slug)
+
+    @app.get('/api/source-cases/summary', response_model=SourceCaseSummary)
+    def source_case_summary():
+        require_source_store()
+        from app.source_cases import summary
+        return summary()
+
+    @app.get('/api/source-cases', response_model=SourceCasePage)
+    def source_cases(dataset: str | None = Query(default=None, max_length=100),
+                     status: SourceCaseStatus | None = None,
+                     q: str = Query(default='', max_length=100),
+                     limit: int = Query(default=20, ge=1, le=50),
+                     offset: int = Query(default=0, ge=0)):
+        require_source_store()
+        from app.source_cases import list_cases
+        return list_cases(dataset=dataset, status=status, q=q.strip(), limit=limit, offset=offset)
+
+    @app.get('/api/source-cases/{case_id}', response_model=SourceCaseDetail)
+    def source_case(case_id: str):
+        require_source_store()
+        from app.source_cases import detail
+        return detail(case_id)
+
+    @app.post('/api/source-cases/{case_id}/triage', response_model=SourceCaseDetail)
+    def triage_source_case(case_id: str, request: SourceCaseTriage):
+        require_source_store()
+        from app.source_cases import triage
+        return triage(case_id, request)
+
+    @app.post('/api/source-cases/{case_id}/fields', response_model=SourceCaseDetail)
+    def correct_source_field(case_id: str, request: SourceCaseFieldCorrection):
+        require_source_store()
+        from app.source_cases import correct_field
+        return correct_field(case_id, request)
 
     @app.get('/api/knowledge/search', response_model=list[KnowledgeOption])
     def search_knowledge(q: str = Query(default='', max_length=100)):
@@ -59,6 +193,7 @@ def create_app(settings=None, rag=None):
     def chat(request: ChatRequest):
         entry = {'timestamp': datetime.now(timezone.utc).isoformat(),
                  'question': request.question,
+                 'clarifications': [turn.model_dump() for turn in request.clarifications],
                  'clarification_question': request.clarification_question,
                  'clarification_answer': request.clarification_answer}
         try:
@@ -87,6 +222,19 @@ def create_app(settings=None, rag=None):
     def create_expert(request: ExpertCreate):
         return capture.create_expert(request)
 
+    @app.get('/api/experts/{expert_id}/profile', response_model=ExpertProfile)
+    def expert_profile(expert_id: str):
+        expert = capture.expert(expert_id)
+        summary_fields = set(ExpertKnowledgeSummary.model_fields)
+        knowledge = [ExpertKnowledgeSummary.model_validate(record.model_dump(include=summary_fields))
+                     for record in engine.records() if record.expert_id == expert.id]
+        record_ids = {record.id for record in knowledge}
+        resolved_gaps = [ExpertResolvedGap(id=gap.id, question=gap.question or gap.details,
+                                           topic=gap.topic, linked_knowledge_id=gap.linked_knowledge_id)
+                         for gap in capture.gaps()
+                         if gap.status == 'resolved' and gap.linked_knowledge_id in record_ids]
+        return ExpertProfile(expert=expert, knowledge=knowledge, resolved_gaps=resolved_gaps)
+
     @app.post('/api/feedback', response_model=FeedbackReceipt, status_code=201)
     def feedback(request: FeedbackInput):
         return capture.feedback(request)
@@ -105,6 +253,8 @@ def create_app(settings=None, rag=None):
 
     @app.post('/api/knowledge', response_model=Knowledge, status_code=201)
     def save(request: SaveKnowledge):
+        if request.source_case_id and settings.storage_backend != 'postgres':
+            raise HTTPException(409, 'Linking a source case requires PostgreSQL mode')
         return capture.save(request)
 
     @app.get('/api/knowledge/pending', response_model=list[Knowledge])

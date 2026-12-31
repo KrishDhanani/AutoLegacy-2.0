@@ -44,3 +44,7 @@ Thumbs.db
 *.log
 backend/data/knowledge_base.local.json
 backend/data/F150_Vehicle_Repair_Samples.txt
+# Downloaded source datasets and accompanying field guide
+backend/data/COMPLAINTS_RECEIVED_*.txt
+backend/data/CMPL.txt
+backend/data/*_combined.norm

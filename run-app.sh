@@ -29,9 +29,29 @@ if [[ ! -x "$BACKEND_DIR/.venv/bin/python" ]]; then
   python3 -m venv "$BACKEND_DIR/.venv"
 fi
 
-if ! "$BACKEND_DIR/.venv/bin/python" -c 'import fastapi, uvicorn, multipart, faster_whisper, av, importlib.metadata as m; assert int(m.version("av").split(".")[0]) < 19' >/dev/null 2>&1; then
+if ! "$BACKEND_DIR/.venv/bin/python" -c 'import fastapi, uvicorn, multipart, faster_whisper, av, psycopg, importlib.metadata as m; assert int(m.version("av").split(".")[0]) < 19' >/dev/null 2>&1; then
   echo 'Installing backend dependencies...'
   "$BACKEND_DIR/.venv/bin/python" -m pip install -r "$BACKEND_DIR/requirements.txt"
+fi
+
+storage_backend="$(cd "$BACKEND_DIR" && "$BACKEND_DIR/.venv/bin/python" -c 'from app.config import load_settings; print(load_settings().storage_backend)')"
+if [[ "$storage_backend" == "postgres" ]]; then
+  database_ready() {
+    (cd "$BACKEND_DIR" && "$BACKEND_DIR/.venv/bin/python" -c 'from app.db import connect; c = connect(); c.execute("SELECT 1"); c.close()' >/dev/null 2>&1)
+  }
+  if ! database_ready && command -v brew >/dev/null; then
+    echo 'Starting PostgreSQL...'
+    brew services start postgresql@18 >/dev/null
+    for _ in {1..30}; do
+      database_ready && break
+      sleep 1
+    done
+  fi
+  if ! database_ready; then
+    echo 'PostgreSQL is unavailable. Start it with: brew services start postgresql@18' >&2
+    exit 1
+  fi
+  (cd "$BACKEND_DIR" && "$BACKEND_DIR/.venv/bin/python" -m app.db migrate)
 fi
 
 if [[ ! -d "$FRONTEND_DIR/node_modules" ]]; then

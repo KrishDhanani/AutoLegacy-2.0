@@ -12,6 +12,7 @@ class Model(BaseModel):
 class Knowledge(Model):
     id: Text
     problem: Text
+    source_case_id: str | None = None
     expert_name: str | None = None
     expert_id: str | None = None
     experience_years: int | None = Field(default=None, ge=0)
@@ -31,21 +32,36 @@ class Knowledge(Model):
     expert_insight: str | None = None
     common_mistakes: list[str] = Field(default_factory=list)
     safety_precautions: list[str] = Field(default_factory=list)
-    source_type: Literal['synthetic'] = 'synthetic'
+    source_type: Literal['synthetic', 'real'] = 'synthetic'
     review_status: Literal['draft', 'approved', 'pending', 'rejected'] = 'approved'
     reviewed_by: str | None = None
     reviewed_at: str | None = None
 
 
+class ClarificationTurn(Model):
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=2000)
+
+
 class ChatRequest(Model):
     question: Text
     top_k: int = Field(default=3, ge=1, le=10)
+    clarifications: list[ClarificationTurn] = Field(default_factory=list, max_length=6)
     clarification_question: str | None = Field(default=None, max_length=2000)
     clarification_answer: str | None = Field(default=None, max_length=2000)
 
 
 class Source(Knowledge):
     distance: float
+    related_file_name: str | None = None
+    related_file_path: str | None = None
+    related_file_page: int | None = None
+    related_file_section: int | None = None
+
+
+class FileTextEdit(Model):
+    text: str = Field(min_length=1, max_length=2_000_000)
+    expected_hash: str = Field(min_length=64, max_length=64)
 
 
 class KnowledgeOption(Model):
@@ -102,6 +118,32 @@ class ExpertCreate(Model):
     experience_years: int = Field(ge=0, le=80)
     bio: str = Field(min_length=10, max_length=1000)
     photo: str | None = None
+
+
+class ExpertKnowledgeSummary(Model):
+    id: str
+    problem: str
+    vehicle_make: str | None = None
+    vehicle_model: str | None = None
+    symptoms: list[str] = Field(default_factory=list)
+    diagnostic_steps: list[str] = Field(default_factory=list)
+    observed_test_results: list[str] = Field(default_factory=list)
+    confirmed_cause: str | None = None
+    solution: str | None = None
+    expert_insight: str | None = None
+
+
+class ExpertResolvedGap(Model):
+    id: str
+    question: str
+    topic: str
+    linked_knowledge_id: str
+
+
+class ExpertProfile(Model):
+    expert: Expert
+    knowledge: list[ExpertKnowledgeSummary]
+    resolved_gaps: list[ExpertResolvedGap]
 
 
 class FeedbackInput(Model):
@@ -173,8 +215,76 @@ class ExtractedKnowledge(Model):
 
 class SaveKnowledge(InterviewInput):
     knowledge: ExtractedKnowledge
+    source_case_id: str | None = Field(default=None, max_length=200)
 
 
 class KnowledgeReview(Model):
     decision: Literal['approved', 'rejected']
     reviewer: Text
+
+
+SourceCaseStatus = Literal['unreviewed', 'needs_review', 'reviewed', 'rejected']
+
+
+class SourceCaseFieldCorrection(Model):
+    field_name: Literal['vehicle_make', 'vehicle_model', 'vehicle_year', 'component',
+                        'reported_problem', 'operating_conditions', 'tests_performed',
+                        'observed_results', 'reported_diagnosis', 'confirmed_cause',
+                        'recommended_repair', 'repair']
+    value: str | None = Field(default=None, max_length=2000)
+    quote: str = Field(default='', max_length=2000)
+    reviewer: str = Field(min_length=2, max_length=100)
+    append: bool = False
+
+
+class SourceCaseTriage(Model):
+    status: Literal['needs_review', 'reviewed', 'rejected']
+    reviewer: str = Field(min_length=2, max_length=100)
+    note: str = Field(default='', max_length=2000)
+
+
+class SourceCaseListItem(Model):
+    id: str
+    dataset_slug: str
+    source_record_id: str
+    data_type: str
+    triage_status: SourceCaseStatus
+    reported_problem: str | None = None
+    vehicle_make: str | None = None
+    vehicle_model: str | None = None
+
+
+class SourceCasePage(Model):
+    total: int
+    limit: int
+    offset: int
+    items: list[SourceCaseListItem]
+
+
+class SourceCaseDataset(Model):
+    slug: str
+    name: str
+    data_type: str
+    total: int
+
+
+class SourceCaseSummary(Model):
+    total: int
+    statuses: dict[str, int]
+    datasets: list[SourceCaseDataset]
+
+
+class SourceCaseLinkedKnowledge(Model):
+    id: str
+    problem: str
+    review_status: Literal['pending', 'approved', 'rejected']
+
+
+class SourceCaseDetail(SourceCaseListItem):
+    source_url: str | None = None
+    raw_text: str
+    fields: dict
+    triaged_by: str | None = None
+    triaged_at: str | None = None
+    triage_note: str
+    linked_knowledge: list[SourceCaseLinkedKnowledge] = Field(default_factory=list)

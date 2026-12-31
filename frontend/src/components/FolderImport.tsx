@@ -1,0 +1,114 @@
+import React, { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { api } from '../api';
+
+type SelectedFile = { file: File; path: string };
+type DirectoryReader = { readEntries: (success: (entries: BrowserEntry[]) => void, failure?: (error: Error) => void) => void };
+type BrowserEntry = {
+  name: string; isFile: boolean; isDirectory: boolean;
+  file?: (success: (file: File) => void, failure?: (error: Error) => void) => void;
+  createReader?: () => DirectoryReader;
+};
+
+const supported = /\.(txt|md|csv|json|pdf)$/i;
+
+async function entryFiles(entry: BrowserEntry, parent = ''): Promise<SelectedFile[]> {
+  const path = parent ? `${parent}/${entry.name}` : entry.name;
+  if (entry.isFile && entry.file) {
+    const file = await new Promise<File>((resolve, reject) => entry.file!(resolve, reject));
+    return [{ file, path }];
+  }
+  if (!entry.isDirectory || !entry.createReader) return [];
+  const reader = entry.createReader();
+  const children: BrowserEntry[] = [];
+  while (true) {
+    const batch = await new Promise<BrowserEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) break;
+    children.push(...batch);
+  }
+  return (await Promise.all(children.map(child => entryFiles(child, path)))).flat();
+}
+
+export function FolderImport({ onImported }: { onImported: (datasetSlug: string) => void }) {
+  const folderInput = useRef<HTMLInputElement | null>(null);
+  const filesInput = useRef<HTMLInputElement | null>(null);
+  const [collection, setCollection] = useState('Workshop documents');
+  const [files, setFiles] = useState<SelectedFile[]>([]);
+  const [skipped, setSkipped] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [result, setResult] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+
+  function addFiles(items: SelectedFile[]) {
+    const accepted = items.filter(item => supported.test(item.path));
+    setSkipped(count => count + items.length - accepted.length);
+    setFiles(current => {
+      const byPath = new Map(current.map(item => [item.path, item]));
+      accepted.forEach(item => byPath.set(item.path, item));
+      return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+    });
+    setResult(''); setErrors([]);
+  }
+
+  function choose(event: ChangeEvent<HTMLInputElement>) {
+    addFiles(Array.from(event.target.files || []).map(file => ({
+      file, path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+    })));
+    event.target.value = '';
+  }
+
+  async function drop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    try {
+      const entries = Array.from(event.dataTransfer.items).map(item =>
+        item.webkitGetAsEntry?.()).filter(Boolean) as BrowserEntry[];
+      if (entries.length) addFiles((await Promise.all(entries.map(item => entryFiles(item)))).flat());
+      else addFiles(Array.from(event.dataTransfer.files).map(file => ({ file, path: file.name })));
+    } catch { setErrors(['Could not read the dropped folder. Use Choose folder instead.']); }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!files.length || !collection.trim()) return;
+    setRunning(true); setErrors([]); setResult('');
+    const failures: string[] = [];
+    let imported = 0, unchanged = 0, cases = 0, datasetSlug = '';
+    for (let index = 0; index < files.length; index++) {
+      const item = files[index];
+      setProgress(`Reading ${index + 1} of ${files.length}: ${item.path}`);
+      try {
+        const outcome = await api.importSourceFile(collection.trim(), item.path, item.file);
+        datasetSlug = outcome.dataset_slug;
+        if (outcome.status === 'imported') { imported++; cases += outcome.cases; }
+        else unchanged++;
+      } catch (issue) {
+        failures.push(`${item.path}: ${issue instanceof Error ? issue.message : 'Import failed'}`);
+      }
+    }
+    setRunning(false); setProgress(''); setErrors(failures);
+    setResult(`${imported} file${imported === 1 ? '' : 's'} imported, ${cases} case${cases === 1 ? '' : 's'} added; ${unchanged} unchanged; ${failures.length} failed.`);
+    if (datasetSlug) onImported(datasetSlug);
+  }
+
+  return <section className="panel folder-import" aria-label="Import company documents">
+    <div className="section-label">Local document intake</div>
+    <h2>Bring in a folder.</h2>
+    <p>Drop folders or choose them below. AutoLegacy reads supported documents with the local model, saves the original text and quoted evidence, then adds unreviewed cases to this page.</p>
+    <p className="field-hint">Text, Markdown, CSV, JSON, and text-based PDF. Files are sent to this local server and local Ollama. Scanned PDFs need OCR.</p>
+    <form onSubmit={submit}>
+      <label>Collection name<input value={collection} maxLength={100} disabled={running} onChange={event => setCollection(event.target.value)} placeholder="e.g. North workshop records"/></label>
+      <div className="folder-drop" onDragOver={event => event.preventDefault()} onDrop={drop}>
+        <strong>Drop folders or files here</strong><span>Nested folder paths are preserved.</span>
+        <div><button type="button" className="secondary" disabled={running} onClick={() => folderInput.current?.click()}>Choose folder</button><button type="button" className="secondary" disabled={running} onClick={() => filesInput.current?.click()}>Choose files</button></div>
+        <input ref={element => { folderInput.current = element; element?.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={choose}/>
+        <input ref={filesInput} type="file" multiple accept=".txt,.md,.csv,.json,.pdf" hidden onChange={choose}/>
+      </div>
+      {files.length > 0 && <div className="folder-selection"><strong>{files.length} selected file{files.length === 1 ? '' : 's'}</strong><button type="button" className="text-button" disabled={running} onClick={() => { setFiles([]); setSkipped(0); }}>Clear selection</button><ul>{files.slice(0, 5).map(item => <li key={item.path}>{item.path}</li>)}</ul>{files.length > 5 && <small>and {files.length - 5} more</small>}</div>}
+      {skipped > 0 && <p className="field-hint">{skipped} unsupported file{skipped === 1 ? ' was' : 's were'} skipped.</p>}
+      <button className="primary" disabled={running || !files.length || collection.trim().length < 2}>{running ? 'Importing…' : 'Extract into Case intake'}</button>
+    </form>
+    {progress && <p role="status" className="folder-progress">{progress}</p>}
+    {result && <p role="status" className="folder-result">{result}</p>}
+    {errors.length > 0 && <div className="form-error" role="alert"><strong>Some files need attention:</strong><ul>{errors.slice(0, 10).map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
+  </section>;
+}

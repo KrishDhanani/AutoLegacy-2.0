@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.ollama import Ollama, OllamaError
-from app.rag import RAG, cosine_distance, matches_topic, quote_in_source, bm25_scores, VEHICLE_CLARIFICATION
-from app.schemas import ChatRequest, GroundedAnswer, Knowledge, Source
+from app.rag import RAG, cosine_distance, matches_topic, quote_in_source, bm25_scores, VEHICLE_CLARIFICATION, spelling_suggestion
+from app.schemas import ChatRequest, ClarificationTurn, GroundedAnswer, Knowledge, Source
 
 
 class FakeOllama:
@@ -49,6 +49,14 @@ def test_single_shared_word_does_not_match_a_different_long_question():
     assert not matches_topic('How do I repair a Tesla high-voltage battery?', record)
 
 
+def test_incidental_diagnostic_step_does_not_make_case_a_topic_match():
+    record = Knowledge(id='corolla-fan', problem='Engine overheating in slow traffic',
+                       vehicle_make='Toyota', vehicle_model='Corolla',
+                       symptoms=['Temperature gauge climbs at idle'],
+                       diagnostic_steps=['Look for coolant leaks'])
+    assert not matches_topic('My Toyota Corolla roof leaks in rain', record)
+
+
 def test_opposite_operating_condition_is_not_a_supported_case():
     record = Knowledge(id='corolla', problem='Overheating in slow traffic',
                        vehicle_make='Toyota', vehicle_model='Corolla',
@@ -73,7 +81,8 @@ def test_lexical_rank_rewards_fault_terms_instead_of_vehicle_name():
 
 @pytest.fixture
 def rag(tmp_path):
-    settings = Settings(knowledge_path=tmp_path / 'knowledge.json', index_path=tmp_path / 'embeddings.json', feedback_path=tmp_path / 'feedback.json')
+    settings = Settings(knowledge_path=tmp_path / 'knowledge.json', index_path=tmp_path / 'embeddings.json',
+                        feedback_path=tmp_path / 'feedback.json', storage_backend='json')
     settings.knowledge_path.write_text(json.dumps([
         {'id': 'overheating', 'problem': 'Engine overheating', 'possible_causes': ['Coolant loss']},
         {'id': 'starting', 'problem': 'Intermittent starting issue'},
@@ -145,6 +154,111 @@ def test_personal_question_requires_vehicle_before_using_a_specific_case(rag):
                                    clarification_question=VEHICLE_CLARIFICATION,
                                    clarification_answer='Renault Clio'))
     assert [source.id for source in matching.sources] == ['clio']
+
+
+def test_spelling_suggestion_uses_case_context_not_a_fixed_word_list():
+    record = Knowledge(id='corolla-brake', problem='Brake noise while slowing',
+                       vehicle_make='Toyota', vehicle_model='Corolla')
+    assert spelling_suggestion('Why does my Toyota Corolla make a brkae noise?', [record]) == ('brkae', 'brake')
+    assert spelling_suggestion('Why does my Tesla make a brkae noise?', [record]) is None
+    viper = Knowledge(id='dodge-viper', problem='Starting problem', vehicle_make='Dodge', vehicle_model='Viper')
+    wiper = Knowledge(id='dodge-wiper', problem='Wiper motor fault', vehicle_make='Dodge', vehicle_model='Charger')
+    assert spelling_suggestion('Why will my Dodge Viper not start?', [viper, wiper]) is None
+    ford_wiper = Knowledge(id='ford-wiper', problem='Windshield wiper not operating',
+                           vehicle_make='Ford', vehicle_model='Mustang')
+    assert spelling_suggestion('My Ford viper does not move', [viper, ford_wiper]) == ('viper', 'wiper')
+
+
+def test_unknown_term_is_checked_against_approved_record_before_answer(rag):
+    rag.settings.knowledge_path.write_text(json.dumps([
+        {'id': 'corolla-brake', 'problem': 'Brake noise while slowing',
+         'vehicle_make': 'Toyota', 'vehicle_model': 'Corolla',
+         'symptoms': ['Brake noise'], 'solution': 'Replaced worn brake pads'},
+    ]))
+    question = 'Why does my Toyota Corolla make a brkae noise?'
+    first = rag.ask(ChatRequest(question=question))
+    assert first.clarification_question == 'Did you mean "brake" when you wrote "brkae"?'
+    assert rag.ollama.answered == []
+    second = rag.ask(ChatRequest(question=question, clarifications=[
+        ClarificationTurn(question=first.clarification_question, answer='yes')]))
+    assert [source.id for source in second.sources] == ['corolla-brake']
+    unknown = rag.ask(ChatRequest(question='Why does my Toyota Corolla roof leak?'))
+    assert unknown.insufficient_evidence and unknown.sources == []
+    assert unknown.clarification_question is None
+    assert rag.ollama.clarification_calls == []
+
+
+def test_ambiguous_term_is_confirmed_before_using_approved_case(rag):
+    rag.settings.knowledge_path.write_text(json.dumps([
+        {'id': 'mustang-wiper', 'problem': 'Windshield wiper not operating in winter',
+         'vehicle_make': 'Ford', 'vehicle_model': 'Mustang',
+         'symptoms': ['Wiper does not move'], 'solution': 'Replaced wiper unit'},
+    ]))
+    original_answer = rag.ollama.answer
+    def answer(payload):
+        data = json.loads(payload)
+        if 'Viper' in data['question']:
+            rag.ollama.answered.append(data)
+            return GroundedAnswer(answer='No information available.', source_ids=[], insufficient_evidence=True)
+        return original_answer(payload)
+    rag.ollama.answer = answer
+    question = 'Why is the Ford Mustang Viper not starting in winter?'
+    first = rag.ask(ChatRequest(question=question))
+    assert first.insufficient_evidence
+    assert first.clarification_question == 'Did you mean "wiper" when you wrote "viper"?'
+    assert first.sources == []
+    second = rag.ask(ChatRequest(question=question, clarification_question=first.clarification_question,
+                                 clarification_answer='Yes, the wiper'))
+    assert [source.id for source in second.sources] == ['mustang-wiper']
+    assert 'Viper' not in rag.ollama.answered[-1]['question']
+    assert second.clarification_question is None
+
+
+def test_vehicle_then_plural_typo_keeps_both_clarifications(rag):
+    rag.settings.knowledge_path.write_text(json.dumps([
+        {'id': 'mustang-wiper', 'problem': 'Windshield wiper not operating',
+         'vehicle_make': 'Ford', 'vehicle_model': 'Mustang',
+         'symptoms': ['Wiper does not move'], 'solution': 'Replaced wiper unit'},
+    ]))
+    original_answer = rag.ollama.answer
+    def answer(payload):
+        if 'vipers' in json.loads(payload)['question']:
+            return GroundedAnswer(answer='No information available.', source_ids=[], insufficient_evidence=True)
+        return original_answer(payload)
+    rag.ollama.answer = answer
+    question = 'my ford vipers not working'
+    first = rag.ask(ChatRequest(question=question))
+    assert first.clarification_question == 'Did you mean "wiper" when you wrote "vipers"?'
+    turns = [ClarificationTurn(question=first.clarification_question, answer='yes')]
+    second = rag.ask(ChatRequest(question=question, clarifications=turns))
+    assert second.clarification_question == VEHICLE_CLARIFICATION
+    turns.append(ClarificationTurn(question=second.clarification_question, answer='Ford Mustang'))
+    third = rag.ask(ChatRequest(question=question, clarifications=turns))
+    assert [source.id for source in third.sources] == ['mustang-wiper']
+    assert third.clarification_question is None
+
+
+def test_vehicle_and_part_typos_are_confirmed_in_order(rag):
+    rag.settings.knowledge_path.write_text(json.dumps([
+        {'id': 'mustang-wiper', 'problem': 'Windshield wiper not operating',
+         'vehicle_make': 'Ford', 'vehicle_model': 'Mustang',
+         'symptoms': ['Wiper does not move'], 'solution': 'Replaced wiper unit'},
+    ]))
+    question = 'my ford vipers not working'
+    first = rag.ask(ChatRequest(question=question))
+    assert first.clarification_question == 'Did you mean "wiper" when you wrote "vipers"?'
+    turns = [ClarificationTurn(question=first.clarification_question, answer='yes')]
+    second = rag.ask(ChatRequest(question=question, clarifications=turns))
+    assert second.clarification_question == VEHICLE_CLARIFICATION
+    turns.append(ClarificationTurn(question=second.clarification_question, answer='it is ford mustand'))
+    third = rag.ask(ChatRequest(question=question, clarifications=turns))
+    assert third.clarification_question == 'Did you mean "mustang" when you wrote "mustand"?'
+    turns.append(ClarificationTurn(question=third.clarification_question, answer='yes'))
+    fourth = rag.ask(ChatRequest(question=question, clarifications=turns))
+    assert [source.id for source in fourth.sources] == ['mustang-wiper']
+    assert fourth.clarification_question is None
+    assert 'mustand' not in rag.ollama.answered[-1]['question'].lower()
+    assert 'vipers' not in rag.ollama.answered[-1]['question'].lower()
 
 
 def test_llm_expansion_uses_original_and_generated_queries(rag):

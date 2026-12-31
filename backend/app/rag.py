@@ -9,10 +9,18 @@ from collections import Counter
 from threading import RLock
 
 from app.ollama import Ollama, OllamaError
-from app.schemas import ChatResponse, Knowledge, Source
+from app.schemas import ChatResponse, ClarificationTurn, Knowledge, Source
 
 INSUFFICIENT = 'No information available.'
 VEHICLE_CLARIFICATION = "What is your vehicle's make and model?"
+SPELLING_CLARIFICATION = re.compile(r'^Did you mean "([a-z0-9]+)" when you wrote "([a-z0-9]+)"\?$', re.I)
+CASE_CLARIFICATION_PREFIX = 'Is your question about this approved case: '
+
+
+def case_clarification(record):
+    vehicle = ' '.join(filter(None, (record.vehicle_make, (record.vehicle_model or '').split('(')[0].strip())))
+    label = f'{vehicle} — {record.problem}' if vehicle else record.problem
+    return f'{CASE_CLARIFICATION_PREFIX}{label}?'
 
 STOP_WORDS = set('a an the i my me we our you your it its is are was were be been do does did can could would should will may might have has had to of for in on at and or with from about as when why what how which please want need new get engine car vehicle information knowledge issue problem help tell explain investigate diagnose repair repairs near warning'.split())
 ALIASES = {
@@ -39,6 +47,75 @@ def search_text(record):
                      *record.symptoms, *record.operating_conditions, *record.possible_causes,
                      *record.diagnostic_steps, *record.observed_test_results,
                      record.confirmed_cause or '', record.solution or '', record.expert_insight or ''])
+
+
+def one_edit_apart(left, right):
+    """One substitution, insertion, deletion, or adjacent transposition."""
+    if left == right or abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        differences = [i for i, (a, b) in enumerate(zip(left, right)) if a != b]
+        return (len(differences) == 1 or
+                (len(differences) == 2 and differences[1] == differences[0] + 1 and
+                 left[differences[0]] == right[differences[1]] and
+                 left[differences[1]] == right[differences[0]]))
+    shorter, longer = sorted((left, right), key=len)
+    return any(longer[:i] + longer[i + 1:] == shorter for i in range(len(longer)))
+
+
+def one_typo_apart(left, right):
+    """Compare spelling after allowing a simple singular/plural variation."""
+    left_forms = {left, left[:-1]} if len(left) > 4 and left.endswith('s') else {left}
+    right_forms = {right, right[:-1]} if len(right) > 4 and right.endswith('s') else {right}
+    if left_forms & right_forms:
+        return False
+    return any(one_edit_apart(a, b) for a in left_forms for b in right_forms)
+
+
+def spelling_suggestion(question, records):
+    """Suggest a near-match only when an approved case shares other query context."""
+    words = set(re.findall(r'[a-z0-9]+', question.lower()))
+    def vehicle_words(record):
+        return set(re.findall(r'[a-z0-9]+', ' '.join(filter(None, (
+            record.vehicle_make, record.vehicle_model))).lower()))
+
+    # A known make narrows the search even if the model was misspelled. Otherwise
+    # a known model narrows it. Both come from approved records, not a vehicle list.
+    make_matches = [record for record in records if words & set(re.findall(
+        r'[a-z0-9]+', (record.vehicle_make or '').lower()))]
+    model_matches = [record for record in records if words & set(re.findall(
+        r'[a-z0-9]+', (record.vehicle_model or '').lower()))]
+    scoped_records = make_matches or model_matches or vehicle_matches(question, records)
+    if not scoped_records:
+        vehicle_vocabulary = set().union(*(vehicle_words(record) for record in records)) if records else set()
+        if not any(one_typo_apart(typed, known) for typed in words
+                   for known in vehicle_vocabulary if len(typed) >= 4 and len(known) >= 4):
+            return None
+        scoped_records = records
+    known_terms = set().union(*(set(re.findall(r'[a-z0-9]+', ' '.join(filter(None, [
+        record.vehicle_make, record.vehicle_model, record.problem,
+        *record.symptoms, *record.operating_conditions])).lower())) for record in scoped_records))
+    candidates = []
+    for record in scoped_records:
+        subject = ' '.join(filter(None, [record.vehicle_make, record.vehicle_model, record.problem,
+                                         *record.symptoms, *record.operating_conditions]))
+        terms = set(re.findall(r'[a-z0-9]+', subject.lower()))
+        anchors = (words & terms) - STOP_WORDS
+        if not anchors:
+            continue
+        for typed in words - terms:
+            if len(typed) < 4 or typed in STOP_WORDS or typed in ALIASES or typed in known_terms:
+                continue
+            for suggested in terms - words:
+                if (len(suggested) >= 4 and suggested not in STOP_WORDS
+                        and one_typo_apart(typed, suggested)):
+                    vehicle_terms = vehicle_words(record)
+                    candidates.append(((suggested in vehicle_terms, len(anchors)), typed, suggested))
+    if not candidates:
+        return None
+    best = max(item[0] for item in candidates)
+    choices = {(typed, suggested) for score, typed, suggested in candidates if score == best}
+    return next(iter(choices)) if len(choices) == 1 else None
 
 
 def bm25_scores(question, records):
@@ -105,6 +182,13 @@ def matches_topic(question, record):
     overlap = query_terms & (topic_terms(focus) - vehicle_terms)
     if len(overlap) < (2 if len(query_terms) >= 4 else 1):
         return False
+    observed_overlap = query_terms & (topic_terms(observed_focus) - vehicle_terms)
+    asks_about_steps = bool(re.search(r'\b(checks?|tests?|steps?|diagnos\w*)\b', query))
+    documented_detail = ' '.join([*record.diagnostic_steps, *record.observed_test_results,
+                                  record.confirmed_cause or '', record.solution or ''])
+    detail_overlap = query_terms & (topic_terms(documented_detail) - vehicle_terms)
+    if not observed_overlap and len(detail_overlap) < 2 and not asks_about_alternatives and not asks_about_steps:
+        return False
     if re.search(r'\b(buy|purchase|prices?|costs?|shopping)\b|\bhow much\b', question.lower()):
         return bool(re.search(r'\b(buy|purchase|price|cost|shopping)\b', focus.lower()))
     return True
@@ -170,15 +254,61 @@ def cosine_distance(left, right):
     return max(0.0, min(2.0, 1 - sum(x * y for x, y in zip(left, right)) / denominator))
 
 
+def clarification_turns(request):
+    if request.clarifications:
+        return request.clarifications
+    if request.clarification_answer and request.clarification_answer.strip():
+        return [ClarificationTurn(question=request.clarification_question or 'Additional detail',
+                                  answer=request.clarification_answer.strip())]
+    return []
+
+
+def clarification_context(request):
+    # Search the user's words, not the assistant's previous follow-up questions.
+    answers = [turn.answer.strip() for turn in clarification_turns(request)
+               if not (SPELLING_CLARIFICATION.fullmatch(turn.question)
+                       and re.fullmatch(r'(?i)yes|correct|right|no', turn.answer.strip()))]
+    context = '\n'.join([request.question, *answers])
+    for turn in clarification_turns(request):
+        spelling = SPELLING_CLARIFICATION.fullmatch(turn.question)
+        if spelling and re.search(r'\b(?:yes|correct|right)\b', turn.answer, re.I):
+            suggested, typed = spelling.groups()
+            context = re.sub(r'(?<!\w)' + re.escape(typed) + r'(?!\w)', suggested,
+                             context, flags=re.I)
+    return context
+
+
 def question_with_clarification(request):
-    if not request.clarification_answer or not request.clarification_answer.strip():
-        return request.question
-    follow_up = request.clarification_question or 'Additional detail'
-    return f'{request.question}\n{follow_up}: {request.clarification_answer.strip()}'
+    question = request.question
+    notes = []
+    confirmed_spellings = []
+    for turn in clarification_turns(request):
+        spelling = SPELLING_CLARIFICATION.fullmatch(turn.question)
+        reply = turn.answer.strip()
+        if turn.question.startswith(CASE_CLARIFICATION_PREFIX):
+            if (re.search(r'\b(?:yes|correct|right)\b', reply, re.I)
+                    and not re.search(r'\b(?:no|not|different)\b', reply, re.I)):
+                notes.append(f'User confirmed the approved case: {turn.question[len(CASE_CLARIFICATION_PREFIX):].rstrip("?")}')
+            continue
+        if spelling and not re.search(r'\b(?:no|not|different)\b', reply, re.I):
+            suggested, typed = spelling.groups()
+            if re.search(r'\b(?:yes|correct|right)\b', reply, re.I) or re.search(
+                    r'(?<!\w)' + re.escape(suggested) + r'(?!\w)', reply, re.I):
+                confirmed_spellings.append((typed, suggested))
+                notes.append(f'User confirmed the term: {suggested}')
+                continue
+        notes.append(f'{turn.question}: {reply}')
+    context = '\n'.join([question, *notes])
+    for typed, suggested in confirmed_spellings:
+        context = re.sub(r'(?<!\w)' + re.escape(typed) + r'(?!\w)', suggested,
+                         context, flags=re.I)
+    return context
 
 
-def mentions_recorded_vehicle(question, records):
-    values = {value for record in records for value in (record.vehicle_make, record.vehicle_model) if value}
+def mentions_recorded_vehicle(question, records, include_makes=False):
+    models = {record.vehicle_model.split('(')[0].strip() for record in records if record.vehicle_model}
+    makes = {record.vehicle_make for record in records if record.vehicle_make}
+    values = (models | makes) if include_makes else (models or makes)
     return any(re.search(r'(?<!\w)' + re.escape(value.lower()) + r'(?!\w)', question.lower()) for value in values)
 
 
@@ -230,8 +360,10 @@ class RAG:
     def retrieve(self, request, method=None, expansion=None):
         question = question_with_clarification(request)
         candidates = vehicle_matches(question, self.records())
-        if request.clarification_question == VEHICLE_CLARIFICATION and request.clarification_answer:
-            vehicle_reply = request.clarification_answer.lower()
+        vehicle_replies = [turn.answer.lower() for turn in clarification_turns(request)
+                           if turn.question == VEHICLE_CLARIFICATION]
+        if vehicle_replies:
+            vehicle_reply = vehicle_replies[-1]
             candidates = [record for record in candidates if any(
                 value and re.search(r'(?<!\w)' + re.escape(value.lower()) + r'(?!\w)', vehicle_reply)
                 for value in (record.vehicle_make, record.vehicle_model)
@@ -266,10 +398,16 @@ class RAG:
 
     def ask(self, request):
         question = question_with_clarification(request)
+        turns = clarification_turns(request)
+        spelling_follow_up = self.spelling_follow_up(request)
+        if spelling_follow_up:
+            return ChatResponse(answer=INSUFFICIENT, sources=[], insufficient_evidence=True,
+                                clarification_question=spelling_follow_up)
         sources = self.retrieve(request)
-        if (sources and not request.clarification_answer and re.search(r'\b(my|mine)\b', request.question, re.I)
+        if (sources and len(turns) < 6 and not any(turn.question == VEHICLE_CLARIFICATION for turn in turns)
+                and re.search(r'\b(my|mine)\b', request.question, re.I)
                 and any(source.vehicle_make or source.vehicle_model for source in sources)
-                and not mentions_recorded_vehicle(request.question, sources)):
+                and not mentions_recorded_vehicle(question, sources)):
             return ChatResponse(answer=INSUFFICIENT, sources=[], insufficient_evidence=True,
                                 clarification_question=VEHICLE_CLARIFICATION)
         if not sources:
@@ -277,6 +415,7 @@ class RAG:
                                 clarification_question=self.suggest_clarification(request))
         result = self.ollama.answer(json.dumps({'question': question, 'records': [s.model_dump(exclude={
             'original_transcript', 'expert_id', 'expert_name', 'experience_years', 'domain', 'category', 'distance',
+            'related_file_name', 'related_file_path', 'related_file_page', 'related_file_section',
         }) for s in sources]}))
         allowed = {s.id for s in sources}
         def citation_id(value):
@@ -286,7 +425,9 @@ class RAG:
         answer = re.sub(r'\[([^\[\]]+)\]', lambda match: '[' + citation_id(match.group(1)) + ']', result.answer)
         inline = set(re.findall(r'\[([^\[\]]+)\]', answer))
         if not cited or not cited <= allowed or not inline <= cited:
-            return ChatResponse(answer=INSUFFICIENT, sources=[], insufficient_evidence=True)
+            follow_up = self.suggest_clarification(request, sources) if result.insufficient_evidence and not cited else None
+            return ChatResponse(answer=INSUFFICIENT, sources=[], insufficient_evidence=True,
+                                clarification_question=follow_up)
         cited_sources = [source for source in sources if source.id in cited]
         if result.insufficient_evidence:
             if not supported_positive_answer(answer, cited_sources):
@@ -301,16 +442,43 @@ class RAG:
         return ChatResponse(answer=text, sources=cited_sources, insufficient_evidence=False,
                             clarification_question=clarification)
 
-    def suggest_clarification(self, request, sources=None):
-        # One follow-up at most. A second unsupported search becomes a normal gap.
-        if request.clarification_answer and request.clarification_answer.strip():
+    def spelling_follow_up(self, request):
+        turns = clarification_turns(request)
+        if len(turns) >= 6:
             return None
+        if re.search(r'\b(buy|purchase|prices?|costs?|shopping)\b|\bhow much\b', request.question, re.I):
+            return None
+        spelling = spelling_suggestion(clarification_context(request), self.records())
+        if not spelling:
+            return None
+        typed, suggested = spelling
+        follow_up = f'Did you mean "{suggested}" when you wrote "{typed}"?'
+        return follow_up if follow_up.casefold() not in {
+            turn.question.casefold() for turn in turns} else None
+
+    def suggest_clarification(self, request, sources=None):
+        # Bound the conversation while allowing several independently misspelled terms.
+        turns = clarification_turns(request)
+        if len(turns) >= 6:
+            return None
+        asked = {turn.question.casefold() for turn in turns}
         # A workshop case without prices cannot answer a purchase or repair-cost question.
         if re.search(r'\b(buy|purchase|prices?|costs?|shopping)\b|\bhow much\b', request.question, re.I):
             return None
+        context = clarification_context(request)
+        spelling_follow_up = self.spelling_follow_up(request)
+        if spelling_follow_up:
+            return spelling_follow_up
+        # A supplied detail may reveal a typo, but do not keep asking model-generated questions.
+        if turns:
+            return None
         if sources is None:
             records = self.records()
-            scores = bm25_scores(request.question, records)
+            # The user already identified a recorded vehicle and there is no
+            # eligible case. Asking about an unrelated case would be misleading.
+            if mentions_recorded_vehicle(context, records):
+                return None
+            scores = bm25_scores(context, records)
             candidates = sorted((record for record in records if scores.get(record.id, 0) > 0),
                                 key=lambda record: -scores[record.id])[:8]
         else:
@@ -323,12 +491,14 @@ class RAG:
                       'confirmed_cause': item.confirmed_cause, 'solution': item.solution}
                      for item in candidates]
         try:
-            follow_up = self.ollama.clarify(json.dumps({'question': request.question, 'approved_cases': summaries}))
+            follow_up = self.ollama.clarify(json.dumps({'question': request.question,
+                                                        'clarifications': [turn.model_dump() for turn in turns],
+                                                        'approved_cases': summaries}))
             if follow_up and follow_up.strip().casefold() in {'null', 'none', 'n/a'}:
                 return None
             if follow_up and re.search(r'\bmake\b', follow_up, re.I) and re.search(r'\bmodel\b', follow_up, re.I):
-                return VEHICLE_CLARIFICATION
-            return follow_up
+                follow_up = VEHICLE_CLARIFICATION
+            return follow_up if follow_up and follow_up.casefold() not in asked else None
         except OllamaError:
             logging.getLogger(__name__).exception('Could not generate an optional clarification')
             return None

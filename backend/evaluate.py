@@ -21,15 +21,26 @@ def main():
     parser.add_argument('--case', action='append', help='run only the named case ID; may be supplied more than once')
     parser.add_argument('--method', choices=['dense', 'hybrid'], help='override retrieval method for this run')
     parser.add_argument('--expansion', choices=['off', 'llm'], help='override query expansion for this run')
+    parser.add_argument('--store', choices=['json', 'postgres'], default='json',
+                        help='compare the live JSON retriever with the experimental PostgreSQL retriever')
     args = parser.parse_args()
     if args.check_claims and not args.answers:
         parser.error('--check-claims requires --answers')
+    if args.store == 'postgres' and (args.answers or args.method == 'hybrid' or args.expansion == 'llm'):
+        parser.error('PostgreSQL comparison currently supports dense retrieval with expansion off, without answers')
     cases = json.loads(CASES_PATH.read_text(encoding='utf-8'))
     if args.case:
         cases = [case for case in cases if case['id'] in args.case]
         if len(cases) != len(set(args.case)):
             parser.error('One or more --case IDs were not found or were repeated')
-    engine = RAG(load_settings())
+    if args.store == 'postgres':
+        from app.db_retrieval import DatabaseRetrieval
+        settings = load_settings()
+        settings.retrieval_method = 'dense'
+        settings.query_expansion = 'off'
+        engine = DatabaseRetrieval(settings)
+    else:
+        engine = RAG(load_settings())
     if args.method:
         engine.settings.retrieval_method = args.method
     if args.expansion:

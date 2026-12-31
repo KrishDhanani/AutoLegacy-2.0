@@ -23,7 +23,12 @@ function missingDetailQuestions(draft: KnowledgeDraft): string[] {
   return questions;
 }
 
-export function InterviewPage({ experts, selectedExpert, navigate }: { experts: Expert[]; selectedExpert: string; navigate: (target: string) => void }) {
+export function InterviewPage({ experts, selectedExpert, sourceCase, clearSourceCase, navigate }: {
+  experts: Expert[]; selectedExpert: string;
+  sourceCase: { id: string; label: string } | null;
+  clearSourceCase: () => void;
+  navigate: (target: string) => void;
+}) {
   const [expertId, setExpertId] = useState(selectedExpert || experts[0]?.id || '');
   const [transcript, setTranscript] = useState('');
   const [mode, setMode] = useState<'text' | 'audio'>('text');
@@ -56,7 +61,7 @@ export function InterviewPage({ experts, selectedExpert, navigate }: { experts: 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!draft) return;
     setBusy(true); setError('');
-    try { const record = await api.save(expertId, transcript, draft); setSaved(record); setPending(items => [...items, record]); }
+    try { const record = await api.save(expertId, transcript, draft, sourceCase?.id); setSaved(record); setPending(items => [...items, record]); }
     catch (error) { setError(error instanceof Error ? error.message : 'Could not save knowledge.'); }
     finally { setBusy(false); }
   }
@@ -70,6 +75,7 @@ export function InterviewPage({ experts, selectedExpert, navigate }: { experts: 
   return <main className="page-content interview-page" id="interview">
     <section className="hero"><p className="eyebrow">Expert Interview</p><h1>Capture the experience<br/>behind the diagnosis.</h1><p>Write an interview or record a conversation, extract the useful knowledge, then review and save it.</p></section>
     <div className="workflow-strip" aria-label="Interview workflow"><span><b>01</b> Capture the interview</span><span><b>02</b> Check extracted facts</span><span><b>03</b> Approve for search</span></div>
+    {sourceCase && <div className="interview-source-context"><strong>Follow-up for source case {sourceCase.id}</strong><span>{sourceCase.label}</span><p>Record the expert's own observations and tests below. The imported source text is only context and will not be sent for extraction. This interview will be linked to the source case when submitted.</p><button className="text-button" onClick={clearSourceCase}>Remove source link</button></div>}
     <div className="interview-grid">
       <section className="panel capture-panel"><div className="section-label">Capture knowledge</div>
         <form onSubmit={extract}>
@@ -99,13 +105,13 @@ export function InterviewPage({ experts, selectedExpert, navigate }: { experts: 
         </div>
         <button className="primary" disabled={busy || !!saved}>{busy ? 'Saving…' : saved ? 'Submitted for review' : 'Submit for review'}</button>
       </fieldset></form>
-      {saved && <div className="saved-state" role="status"><h3>Submitted for review.</h3><p>This interview will become searchable only after approval in the local review queue below.</p><button className="text-button" onClick={() => { updateTranscript(''); setDraft(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Capture another interview</button></div>}
+      {saved && <div className="saved-state" role="status"><h3>Submitted for review.</h3><p>This interview will become searchable only after approval in the local review queue below.</p><button className="text-button" onClick={() => { updateTranscript(''); setDraft(null); clearSourceCase(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Capture another interview</button></div>}
     </section>}
     <section className="panel review-panel" id="review-queue"><div className="section-label">Local review queue</div><h2>Check knowledge before search uses it.</h2><p className="field-hint">This local demo has no user accounts. The reviewer name records who made the decision; it is not authentication.</p>
       <label>Reviewer name<input value={reviewer} onChange={event => setReviewer(event.target.value)} placeholder="Your name"/></label>
       {reviewError && <p className="form-error" role="alert">{reviewError}</p>}
       {!pending.length && <p>No interviews are awaiting review.</p>}
-      {pending.map(record => <article key={record.id} className="pending-record"><h3>{record.problem}</h3><p>Submitted for {record.expert_name || 'demo expert'} · {record.vehicle_make || 'Vehicle unspecified'} {record.vehicle_model || ''}</p>
+      {pending.map(record => <article key={record.id} className="pending-record"><h3>{record.problem}</h3><p>Submitted for {record.expert_name || 'demo expert'} · {record.vehicle_make || 'Vehicle unspecified'} {record.vehicle_model || ''}</p>{record.source_case_id && <p><strong>Source case:</strong> {record.source_case_id}</p>}
         <p><strong>Observed results:</strong> {record.observed_test_results.join('; ') || 'None recorded'}</p><p><strong>Confirmed cause:</strong> {record.confirmed_cause || 'Not recorded'}</p><p><strong>Solution:</strong> {record.solution || 'Not recorded'}</p>
         {(!record.confirmed_cause || !record.solution) && <p className="review-caution">Cause or solution is missing. Check the original interview before approval; search may find this record, but it cannot supply facts that were not recorded.</p>}
         <details><summary>Review all extracted fields</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify({ problem: record.problem, vehicle_make: record.vehicle_make, vehicle_model: record.vehicle_model, engine_type: record.engine_type, symptoms: record.symptoms, operating_conditions: record.operating_conditions, possible_causes: record.possible_causes, diagnostic_steps: record.diagnostic_steps, observed_test_results: record.observed_test_results, confirmed_cause: record.confirmed_cause, solution: record.solution, expert_insight: record.expert_insight, common_mistakes: record.common_mistakes, safety_precautions: record.safety_precautions }, null, 2)}</pre></details>

@@ -1,6 +1,8 @@
 # AutoLegacy backend
 
-The FastAPI backend stores structured automotive knowledge in JSON, retrieves approved records, and uses local Ollama models to produce answers with citations. It also handles expert profiles, interview extraction, review, knowledge gaps, and audio transcription.
+The FastAPI backend stores structured automotive knowledge in JSON or PostgreSQL, retrieves approved records, and uses local Ollama models to produce answers with citations. It also handles expert profiles, interview extraction, review, knowledge gaps, and audio transcription.
+
+The PostgreSQL 2.0 setup, import, and storage switch are described in [DATABASE.md](DATABASE.md). JSON remains the default storage mode until `STORAGE_BACKEND=postgres` is set locally.
 
 ## Setup
 
@@ -21,7 +23,7 @@ The terminal interface is available with `python -m app.cli`; enter `exit` to st
 
 ## Data and retrieval
 
-`data/knowledge_base.json` is the active knowledge source. The bundled records are synthetic. New interviews are extracted as drafts, saved as pending records, and become searchable only after approval. `data/embeddings.json` is a generated cache that rebuilds when approved knowledge or the embedding model changes.
+In the default JSON mode, `data/knowledge_base.json` is the active knowledge source. The bundled records are synthetic. New interviews are extracted as drafts, saved as pending records, and become searchable only after approval. `data/embeddings.json` is a generated cache that rebuilds when approved knowledge or the embedding model changes. PostgreSQL mode stores these records and vectors in the database; see [DATABASE.md](DATABASE.md).
 
 By default, retrieval embeds the question with `bge-m3:latest`, ranks records by cosine distance, and sends relevant approved records to `qwen3.5:9b`. The answer includes source IDs. Unsupported questions can return “No information available.” The optional `hybrid` method combines dense and BM25 ranks; `QUERY_EXPANSION=llm` is experimental and off by default.
 
@@ -42,4 +44,4 @@ python -m evaluate
 
 The 50 labeled questions in `evaluation/cases.json` measure known-case recall, correct abstentions, and exact source sets. This checks retrieval, not answer wording or diagnostic accuracy. To compare optional retrieval settings, use `python -m evaluate --method hybrid` or `python -m evaluate --expansion llm`. For generated answers and a manual evidence review file, use `python -m evaluate --answers`; add `--check-claims` for advisory quote matching. These commands write results under the ignored `evaluation/results/` directory.
 
-The automated tests use temporary JSON files and fake Ollama replies for repeatable checks. See [API_CONTRACT.md](../API_CONTRACT.md) for endpoints and [SYSTEM_TEST_REPORT.md](../SYSTEM_TEST_REPORT.md) for the 1.0 system check.
+The JSON tests use temporary files and fake Ollama replies. PostgreSQL workflow tests use an isolated schema and a fake Ollama; instructions are in [DATABASE.md](DATABASE.md). See [API_CONTRACT.md](../API_CONTRACT.md) for endpoints and [SYSTEM_TEST_REPORT.md](../SYSTEM_TEST_REPORT.md) for the 1.0 system check.

@@ -2,7 +2,7 @@
 
 AutoLegacy is a local automotive knowledge demo. It captures workshop interviews, extracts reviewable case records, and answers questions from approved records with source references. When evidence is missing, users can report a knowledge gap and work through clarification and review.
 
-The current application is the improved **1.0 baseline** for AutoLegacy 2.0. The proposed dataset and gap-analysis work is described in [DATASET_PLAN.md](DATASET_PLAN.md); it is not yet part of the live search system.
+The current application builds on the improved **1.0 baseline** for AutoLegacy 2.0. PostgreSQL holds F-150, MaintNorm, and an initial NHTSA complaint batch in a common source-case format. The **Case intake** page accepts local folders of text, Markdown, CSV, JSON, and text-based PDFs, then links to a separate **Uploaded files** page where users can inspect folders, edit or replace files, and delete uploads together with their derived database records. The local model proposes fields with source quotes; a reviewer can correct and triage them, then link an automotive case to a separate expert interview. Approved answer citations show the related uploaded file and captured PDF page or section when one exists. Imported cases are not part of live search; the remaining gap-analysis work is described in [DATASET_PLAN.md](DATASET_PLAN.md).
 
 ## Features
 

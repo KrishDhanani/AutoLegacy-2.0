@@ -27,6 +27,7 @@ class Settings:
     max_distance: float = field(default_factory=lambda: float(os.getenv('RELEVANCE_THRESHOLD', '0.65')))
     retrieval_method: str = field(default_factory=lambda: os.getenv('RETRIEVAL_METHOD', 'dense'))
     query_expansion: str = field(default_factory=lambda: os.getenv('QUERY_EXPANSION', 'off'))
+    storage_backend: str = field(default_factory=lambda: os.getenv('STORAGE_BACKEND', 'json'))
     cors_origins: list[str] = field(default_factory=lambda: os.getenv('CORS_ORIGINS', 'http://localhost:5173,http://localhost:3000').split(','))
 
     def __post_init__(self):
@@ -38,6 +39,8 @@ class Settings:
             raise ValueError('RETRIEVAL_METHOD must be dense or hybrid')
         if self.query_expansion not in {'off', 'llm'}:
             raise ValueError('QUERY_EXPANSION must be off or llm')
+        if self.storage_backend not in {'json', 'postgres'}:
+            raise ValueError('STORAGE_BACKEND must be json or postgres')
 
 
 def load_settings():

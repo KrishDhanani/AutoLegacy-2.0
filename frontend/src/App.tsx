@@ -1,14 +1,17 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { api, type ChatResponse, type Expert } from './api';
+import { api, type ChatResponse, type ClarificationTurn, type Expert } from './api';
 import { FeedbackModal } from './components/FeedbackModal';
 import { InterviewPage } from './components/InterviewPage';
 import { GapPage } from './components/GapPage';
 import { ExpertDirectory, ExpertPortrait } from './components/ExpertDirectory';
+import { CitedAnswer, SourceCard } from './components/Citations';
+import { SourceCasesPage } from './components/SourceCasesPage';
+import { UploadedFilesPage } from './components/UploadedFilesPanel';
 
-type Page = 'home' | 'questions' | 'experts' | 'interview' | 'gaps';
+type Page = 'home' | 'questions' | 'experts' | 'interview' | 'gaps' | 'intake' | 'uploads';
 function pageFromHash(): Page {
   const hash = location.hash.slice(1);
-  if (hash === 'questions' || hash === 'experts' || hash === 'interview' || hash === 'gaps') return hash;
+  if (hash === 'questions' || hash === 'experts' || hash === 'interview' || hash === 'gaps' || hash === 'intake' || hash === 'uploads') return hash;
   return 'home';
 }
 
@@ -17,7 +20,7 @@ function App() {
   const [submitted, setSubmitted] = useState('');
   const [result, setResult] = useState<ChatResponse | null>(null);
   const [clarificationAnswer, setClarificationAnswer] = useState('');
-  const [lastClarification, setLastClarification] = useState('');
+  const [clarifications, setClarifications] = useState<ClarificationTurn[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<'gap' | 'expert' | null>(null);
@@ -27,14 +30,16 @@ function App() {
   const [experts, setExperts] = useState<Expert[]>([]);
   const [expertsError, setExpertsError] = useState('');
   const [selectedExpert, setSelectedExpert] = useState('');
+  const [interviewSource, setInterviewSource] = useState<{ id: string; label: string } | null>(null);
   function scrollToSection(target: string) {
-    if (target === 'home' || target === 'questions' || target === 'experts' || target === 'interview' || target === 'gaps') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (target === 'home' || target === 'questions' || target === 'experts' || target === 'interview' || target === 'gaps' || target === 'intake' || target === 'uploads') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     const element = document.getElementById(target);
     const header = document.querySelector('header')?.getBoundingClientRect().height || 76;
     if (element) window.scrollTo({ top: Math.max(0, element.getBoundingClientRect().top + window.scrollY - header - 20), behavior: 'smooth' });
   }
   function navigate(target: string) {
     history.pushState(null, '', `#${target}`);
+    if (target === 'interview') setInterviewSource(null);
     setPage(target === 'about' ? 'home' : target as Page); setMenuOpen(false);
     requestAnimationFrame(() => scrollToSection(target));
   }
@@ -50,6 +55,7 @@ function App() {
   }, []);
   useEffect(() => { requestAnimationFrame(() => scrollToSection(location.hash.slice(1) || 'home')); }, [page]);
   function interview(expert: Expert) { setSelectedExpert(expert.id); navigate('interview'); }
+  function interviewFromSource(source: { id: string; label: string }) { navigate('interview'); setInterviewSource(source); }
   const contributors = result?.sources.map(source => experts.find(expert => expert.id === source.expert_id)).filter((expert): expert is Expert => !!expert) || [];
   const shownExperts = [...new Map(contributors.map(expert => [expert.id, expert])).values()];
   const asksForPrice = /\b(buy|purchase|prices?|costs?|shopping)\b|\bhow much\b/i.test(submitted);
@@ -59,7 +65,7 @@ function App() {
     if (!question.trim() || loading) return;
     const text = question.trim();
     setSubmitted(text); setResult(null); setError(''); setLoading(true); setHelpful(null);
-    setClarificationAnswer(''); setLastClarification('');
+    setClarificationAnswer(''); setClarifications([]);
     try {
       const response = await api.ask(text);
       setResult(response);
@@ -75,10 +81,11 @@ function App() {
     if (!followUp || !clarificationAnswer.trim() || loading) return;
     const reply = clarificationAnswer.trim();
     const prompt = followUp;
+    const updated = [...clarifications, { question: prompt, answer: reply }];
     setLoading(true); setError('');
     try {
-      setResult(await api.ask(submitted, { question: prompt, answer: reply }));
-      setLastClarification(reply);
+      setResult(await api.ask(submitted, updated));
+      setClarifications(updated);
       setClarificationAnswer('');
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : 'Could not use that clarification. Try again.');
@@ -88,11 +95,11 @@ function App() {
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="#home" aria-label="AutoLegacy home" onClick={event => { event.preventDefault(); navigate('home'); }}><span className="brand-mark" aria-hidden="true">A<span>✦</span></span><span className="brand-word">AUTO<span>LEGACY</span><small>KNOWLEDGE IN MOTION</small></span></a>
-      <nav className={menuOpen ? 'open' : ''} aria-label="Main navigation">{[['home', 'Explore'], ['questions', 'Ask'], ['experts', 'Experts'], ['interview', 'Interview'], ['gaps', 'Knowledge gaps'], ['about', 'About']].map(([target, label]) => <a key={target} href={`#${target}`} onClick={event => { event.preventDefault(); navigate(target); }}>{label}</a>)}</nav>
+      <nav className={menuOpen ? 'open' : ''} aria-label="Main navigation">{[['home', 'Explore'], ['questions', 'Ask'], ['experts', 'Experts'], ['interview', 'Interview'], ['gaps', 'Knowledge gaps'], ['intake', 'Case intake'], ['about', 'About']].map(([target, label]) => <a key={target} href={`#${target}`} onClick={event => { event.preventDefault(); navigate(target); }}>{label}</a>)}</nav>
       <button className="nav-cta" onClick={() => navigate('questions')}>Ask a question <span aria-hidden="true">↗</span></button>
       <button className="menu-toggle" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><span/><span/><span/></button>
     </header>
-    {page === 'interview' ? <InterviewPage experts={experts} selectedExpert={selectedExpert} navigate={navigate}/> : page === 'gaps' ? <GapPage navigate={navigate}/> : <main id={page === 'home' ? 'home' : undefined} className={`page-content ${page === 'questions' ? 'ask-page' : page === 'experts' ? 'experts-page' : 'home-page'}`}>
+    {page === 'interview' ? <InterviewPage experts={experts} selectedExpert={selectedExpert} sourceCase={interviewSource} clearSourceCase={() => setInterviewSource(null)} navigate={navigate}/> : page === 'gaps' ? <GapPage navigate={navigate}/> : page === 'intake' ? <SourceCasesPage openInterview={interviewFromSource} openUploads={() => navigate('uploads')}/> : page === 'uploads' ? <UploadedFilesPage navigate={navigate}/> : <main id={page === 'home' ? 'home' : undefined} className={`page-content ${page === 'questions' ? 'ask-page' : page === 'experts' ? 'experts-page' : 'home-page'}`}>
       {page === 'home' && <>
       <section className="hero cinematic-hero" aria-label="AutoLegacy introduction" onPointerMove={event => { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; const bounds = event.currentTarget.getBoundingClientRect(); event.currentTarget.style.setProperty('--pointer-x', `${(event.clientX - bounds.left) / bounds.width - .5}`); event.currentTarget.style.setProperty('--pointer-y', `${(event.clientY - bounds.top) / bounds.height - .5}`); }} onPointerLeave={event => { event.currentTarget.style.setProperty('--pointer-x', '0'); event.currentTarget.style.setProperty('--pointer-y', '0'); }}>
         <div className="hero-scene" aria-hidden="true"/>
@@ -119,13 +126,15 @@ function App() {
         <article className="panel answer-card" aria-busy={loading}>
           <div className="section-label">{submitted ? 'Your question' : 'Search approved knowledge'}</div>
           <h2>{submitted || 'Start with a question from the workshop.'}</h2><div className="divider"/>
-          {lastClarification && <p className="clarification-history"><strong>Your clarification:</strong> {lastClarification}</p>}
+          {clarifications.map((turn, index) => <p className="clarification-history" key={`${turn.question}-${index}`}><strong>{turn.question}</strong> {turn.answer}</p>)}
           {loading ? <div className="answer-loading" role="status" aria-live="polite">
             <span className="answer-spinner" aria-hidden="true"/>
             <div><strong>{followUp ? 'Checking your detail' : 'Preparing your answer'}</strong>
               <p>Searching approved records and waiting for Qwen<span className="loading-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></p></div>
           </div> : result ? <div aria-live="polite" className={result.insufficient_evidence ? 'answer-empty' : 'answer-result'}>
-            <p>{result.insufficient_evidence ? followUp ? 'One more detail may help find the right case.' : asksForPrice ? 'There is no approved price or cost information for this question.' : 'No approved record answers this question yet.' : result.answer}</p>
+            {result.insufficient_evidence
+              ? <p>{followUp ? 'One more detail may help find the right case.' : asksForPrice ? 'There is no approved price or cost information for this question.' : 'We could not find approved knowledge for this question. This may be a knowledge gap. Help us improve by reporting it.'}</p>
+              : <CitedAnswer answer={result.answer} sources={result.sources} experts={experts}/>}
             {result.insufficient_evidence && !followUp && <p className="answer-guidance">{asksForPrice ? 'Try asking about a recorded symptom or diagnosis, such as “What caused the Ford Focus rough idle?” If you need a price, report it as missing knowledge.' : 'Try including the vehicle make and model, the symptom, and when it happens. For example: “Why does my Ford Focus idle roughly when stopped?”'}</p>}
             {followUp && <form className="clarification-form" onSubmit={answerClarification}>
               <label htmlFor="clarification-answer">{followUp}</label>
@@ -140,7 +149,7 @@ function App() {
         </article>
         <aside className="side-column">
           <section className="panel expert-card"><div className="section-label">{result?.insufficient_evidence ? 'No cited contributor' : 'Contributed by'}</div>{shownExperts.length ? shownExperts.map(expert => <div className="expert-entry" key={expert.id}><ExpertPortrait expert={expert}/><div><h3>{expert.name}</h3><p>{expert.specialty} · {expert.experience_years} years</p></div><span className="verified">{expert.synthetic ? 'Demo expert' : 'Added expert'}</span></div>) : result ? <p className="answer-meta">No contributor is attached to this answer.</p> : <p className="answer-meta">Contributors to a search result appear here.</p>}<a className="directory-link" href="#experts" onClick={event => { event.preventDefault(); navigate('experts'); }}>View all {experts.length || ''} experts</a></section>
-          <section className="panel documents-card"><div className="section-label">Sources</div>{result?.sources.length ? <ul>{result.sources.map(source => <li key={source.id}><strong>{[source.vehicle_make, source.vehicle_model].filter(Boolean).join(' ') || 'Vehicle unspecified'}</strong><span>{source.problem}</span><small>Synthetic record · {source.id}</small></li>)}</ul> : <p className="answer-meta">{result ? 'No approved source supports this question.' : 'Cited records appear after a search.'}</p>}<div className="feedback-links"><button onClick={() => openFeedback('gap')}>Report a knowledge gap <span>→</span></button><button onClick={() => openFeedback('expert')}>Ask an expert to update <span>→</span></button></div></section>
+          <section className="panel documents-card"><div className="section-label">Sources</div>{result?.sources.length ? <ul className="citation-source-list">{result.sources.map((source, index) => <SourceCard key={source.id} source={source} number={index + 1} experts={experts}/>)}</ul> : <p className="answer-meta">{result ? 'No approved source supports this question.' : 'Cited records appear after a search.'}</p>}<div className="feedback-links"><button onClick={() => openFeedback('gap')}>Report a knowledge gap <span>→</span></button><button onClick={() => openFeedback('expert')}>Ask an expert to update <span>→</span></button></div></section>
         </aside>
       </div>
       </>}
@@ -148,8 +157,8 @@ function App() {
       <ExpertDirectory experts={experts} onCreated={expert => setExperts(items => [...items, expert])} interview={interview} error={expertsError} retry={loadExperts}/>
       </>}
     </main>}
-    <footer className="site-footer"><div className="footer-wordmark">AUTO<span>LEGACY</span></div><p>Preserve experience. Find the evidence. Keep learning.</p><div><button onClick={() => navigate('questions')}>Ask a question ↗</button><button onClick={() => navigate('gaps')}>Knowledge gaps ↗</button><button onClick={() => navigate('interview')}>Capture knowledge ↗</button></div><small>© {new Date().getFullYear()} AutoLegacy. All rights reserved. · Local demo with synthetic knowledge.</small></footer>
-    {feedback && <FeedbackModal kind={feedback} question={lastClarification ? `${submitted}\nClarification: ${lastClarification}` : submitted} close={() => setFeedback(null)}/>}
+    <footer className="site-footer"><div className="footer-wordmark">AUTO<span>LEGACY</span></div><p>Preserve experience. Find the evidence. Keep learning.</p><div><button onClick={() => navigate('questions')}>Ask a question ↗</button><button onClick={() => navigate('gaps')}>Knowledge gaps ↗</button><button onClick={() => navigate('intake')}>Review source cases ↗</button><button onClick={() => navigate('interview')}>Capture knowledge ↗</button></div><small>© {new Date().getFullYear()} AutoLegacy. All rights reserved. · Local demo with synthetic knowledge.</small></footer>
+    {feedback && <FeedbackModal kind={feedback} question={clarifications.length ? `${submitted}\n${clarifications.map(turn => `${turn.question} ${turn.answer}`).join('\n')}` : submitted} close={() => setFeedback(null)}/>}
   </div>;
 }
 export default App;
