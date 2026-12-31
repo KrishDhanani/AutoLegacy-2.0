@@ -18,6 +18,7 @@ from app.source_import import CASE_FIELDS, common_case
 
 MAX_BYTES = 2_000_000
 MAX_UNITS = 25
+MAX_CSV_ROWS = 1000
 MAX_UNIT_CHARS = 8_000
 
 
@@ -156,8 +157,9 @@ def read_units(path: str, data: bytes):
         raise HTTPException(422, f'Could not parse {suffix} file') from exc
     if not units or not any(unit.strip() for unit, _ in units):
         raise HTTPException(422, 'The file contains no readable text or rows')
-    if len(units) > MAX_UNITS or any(len(unit) > MAX_UNIT_CHARS for unit, _ in units):
-        raise HTTPException(422, 'This file has too many or oversized sections for one intake request; split it into smaller files')
+    limit = MAX_CSV_ROWS if suffix == '.csv' else MAX_UNITS
+    if len(units) > limit or any(len(unit) > MAX_UNIT_CHARS for unit, _ in units):
+        raise HTTPException(422, f'This file exceeds the {limit}-section limit or contains an oversized section; split it into smaller files')
     return text, units
 
 
@@ -255,6 +257,9 @@ def ingest_file(*, collection: str, relative_path: str, data: bytes, ollama: Oll
         previous = conn.execute('''
             SELECT content_sha256 FROM ingested_files WHERE id = %s
         ''', (file_id,)).fetchone()
+        if previous:
+            from app.file_store import require_idle_files
+            require_idle_files(conn, [file_id])
     if expected_hash and (not previous or previous[0] != expected_hash):
         raise HTTPException(409, 'This file changed since you opened it. Reload before editing.')
     if previous and previous[0] == digest:

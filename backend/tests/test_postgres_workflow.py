@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from uuid import uuid4
 
 import psycopg
@@ -196,6 +197,46 @@ def test_folder_upload_extracts_unreviewed_evidence_and_skips_unchanged(postgres
         client.post('/api/source-cases/' + outcome['case_ids'][0] + '/triage',
                     json={'status': 'reviewed', 'reviewer': 'Tester', 'note': ''})
         assert client.get('/api/knowledge/pending').json() == []
+
+
+def test_csv_import_runs_in_background_and_tracks_rows(postgres_app):
+    app, _, _ = postgres_app
+    csv_data = ('note\n"The GMC Terrain consumes oil; a mechanic diagnosed piston damage '
+                'and said it requires engine replacement."\n'
+                '"The GMC Terrain consumes oil; a mechanic diagnosed piston damage '
+                'and said it requires engine replacement."\n')
+    with TestClient(app) as client:
+        def upload():
+            return client.post('/api/intake/csv-jobs', data={
+                'collection': 'CSV test', 'relative_path': 'reports/vehicles.csv',
+            }, files={'file': ('vehicles.csv', csv_data.encode(), 'text/csv')})
+        response = upload()
+        assert response.status_code == 200, response.text
+        job = response.json()
+        assert job['total_rows'] == 2 and job['id']
+        for _ in range(50):
+            job = client.get('/api/intake/csv-jobs/' + job['id']).json()
+            if job['status'] in {'complete', 'failed'}:
+                break
+            time.sleep(0.1)
+        assert job['status'] == 'complete', job
+        assert job['completed_rows'] == 2
+        assert client.get('/api/source-cases', params={'dataset': job['dataset_slug']}).json()['total'] == 2
+        assert upload().json()['status'] == 'complete'
+        uploaded = client.get('/api/intake/collections').json()[0]['files'][0]
+        replacement = client.put(f"/api/intake/files/{uploaded['id']}/text", json={
+            'text': csv_data.splitlines()[0] + '\n' + csv_data.splitlines()[1] + '\n',
+            'expected_hash': uploaded['content_sha256'],
+        })
+        assert replacement.status_code == 200, replacement.text
+        replacement_job = replacement.json()
+        for _ in range(50):
+            replacement_job = client.get('/api/intake/csv-jobs/' + replacement_job['id']).json()
+            if replacement_job['status'] in {'complete', 'failed'}:
+                break
+            time.sleep(0.1)
+        assert replacement_job['status'] == 'complete', replacement_job
+        assert client.get('/api/source-cases', params={'dataset': job['dataset_slug']}).json()['total'] == 1
 
 
 def test_uploaded_file_edit_removes_derived_knowledge_and_folder_delete(postgres_app):

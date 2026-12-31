@@ -77,6 +77,15 @@ def purge_cases(conn, file_ids):
     return {'cases': len(case_ids), 'records': len(record_ids), 'gaps': gaps}
 
 
+def require_idle_files(conn, file_ids):
+    busy = conn.execute('''
+        SELECT 1 FROM intake_jobs WHERE ingested_file_id = ANY(%s::text[])
+          AND status IN ('queued', 'running') LIMIT 1
+    ''', (file_ids,)).fetchone()
+    if busy:
+        raise HTTPException(409, 'CSV extraction is in progress. Wait for it to finish before changing or deleting this file.')
+
+
 def delete_files(slug, file_ids):
     with connect() as conn, conn.transaction():
         require_collection(conn, slug)
@@ -87,6 +96,7 @@ def delete_files(slug, file_ids):
         if len(rows) != len(file_ids) or not rows:
             raise HTTPException(404, 'Uploaded file not found')
         ids = [row[0] for row in rows]
+        require_idle_files(conn, ids)
         counts = purge_cases(conn, ids)
         conn.execute('DELETE FROM ingested_files WHERE id = ANY(%s::text[])', (ids,))
         if not conn.execute('SELECT 1 FROM ingested_files WHERE dataset_slug = %s LIMIT 1',
@@ -126,6 +136,7 @@ def delete_collection(slug):
         ids = [row[0] for row in conn.execute('''
             SELECT id FROM ingested_files WHERE dataset_slug = %s FOR UPDATE
         ''', (slug,)).fetchall()]
+        require_idle_files(conn, ids)
         counts = purge_cases(conn, ids)
         conn.execute('DELETE FROM ingested_files WHERE dataset_slug = %s', (slug,))
         conn.execute('DELETE FROM datasets WHERE slug = %s', (slug,))
@@ -142,5 +153,7 @@ def replace_file(file_id, data, ollama, expected_hash=None):
         ''', (file_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Uploaded file not found')
+    with connect() as conn:
+        require_idle_files(conn, [file_id])
     return ingest_file(collection=row[0], relative_path=row[1], data=data, ollama=ollama,
                        replace_file_id=file_id, expected_hash=expected_hash)

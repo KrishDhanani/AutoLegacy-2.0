@@ -40,6 +40,14 @@ def test_csv_and_json_rows_become_individual_units():
     assert len(json_units) == 2
 
 
+def test_csv_accepts_1000_rows_but_rejects_1001():
+    rows = 'problem\n' + ''.join(f'Problem {index}\n' for index in range(1000))
+    _, units = read_units('work.csv', rows.encode())
+    assert len(units) == 1000
+    with pytest.raises(HTTPException, match='1000-section limit'):
+        read_units('work.csv', (rows + 'One more\n').encode())
+
+
 def test_text_units_have_no_page_number():
     _, units = read_units('notes.txt', b'One incident')
     assert units == [('One incident', None)]

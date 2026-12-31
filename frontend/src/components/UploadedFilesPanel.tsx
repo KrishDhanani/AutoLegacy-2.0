@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, type UploadedCollection, type UploadedFile, type UploadedFileDetail } from '../api';
+import { api, type CsvImportJob, type UploadedCollection, type UploadedFile, type UploadedFileDetail } from '../api';
 
 type Folder = { name: string; path: string; folders: Map<string, Folder>; files: UploadedFile[] };
 
@@ -70,7 +70,16 @@ export function UploadedFilesPanel({ refresh, onChanged }: { refresh: number; on
   async function perform(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(''); setMessage('');
     try {
-      await action(); setSelected(null); setDetail(null); setMessage(success); onChanged();
+      const outcome = await action();
+      if (outcome && typeof outcome === 'object' && 'total_rows' in outcome) {
+        const job = outcome as CsvImportJob;
+        const key = 'autolegacy-csv-import-jobs';
+        let saved: CsvImportJob[] = [];
+        try { saved = JSON.parse(localStorage.getItem(key) || '[]') as CsvImportJob[]; } catch { /* Reset invalid local progress. */ }
+        localStorage.setItem(key, JSON.stringify([...saved.filter(item => item.id !== job.id), job]));
+        setMessage(`${job.path} extraction ${job.status === 'complete' ? 'is complete' : 'started'}. View row progress in Case intake.`);
+      } else setMessage(success);
+      setSelected(null); setDetail(null); onChanged();
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Could not update this upload.'); }
     finally { setBusy(false); }
   }

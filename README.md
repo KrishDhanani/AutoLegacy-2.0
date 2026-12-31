@@ -7,7 +7,7 @@ AutoLegacy is a local-first automotive knowledge demo. It captures expert interv
 - **Ask:** Search approved knowledge with BGE-M3 embeddings and a local Qwen model. Inspect cited records and contributors. The app can ask for clarification or decline when approved evidence is missing.
 - **Experts and interviews:** Browse profiles, capture text or audio, review extracted fields, and approve or reject records before search can cite them.
 - **Knowledge gaps:** Report missing knowledge, exchange clarification messages, and resolve a gap by linking an approved record.
-- **Case intake:** Import the F-150, MaintNorm, and NHTSA samples into PostgreSQL as unreviewed source cases. Upload local folders containing text, Markdown, CSV, JSON, or text-based PDFs. The local model proposes fields with supporting quotes; a reviewer can correct fields and record a triage decision.
+- **Case intake:** Import the F-150, MaintNorm, and NHTSA samples into PostgreSQL as unreviewed source cases. Upload local folders containing text, Markdown, CSV, JSON, or text-based PDFs. CSV imports support up to 1,000 rows per file and show background progress. The local model proposes fields with supporting quotes; a reviewer can correct fields and record a triage decision.
 - **Uploaded files:** Browse and search stored folder copies on a separate page. Edit text files, replace files, or delete files, folders, and collections. Changes re-extract or remove derived database records. Original files on your computer are unaffected.
 - **Source provenance:** An approved interview linked to an uploaded case can cite its file name and captured PDF page or section alongside the expert record.
 
@@ -47,7 +47,7 @@ The 50 labeled questions measure source retrieval and abstention on the small sy
 
 ## What remains for 2.0
 
-The common source-case format, folder intake, triage, and reviewed-knowledge boundary are in place. The next work is measured automatic gap detection across imported cases, targeted questions for missing evidence, a gap dashboard, historical replay evaluation, and expert-departure impact analysis. Larger asynchronous imports, OCR for scanned PDFs, and authenticated reviewer roles are also outstanding. See [DATASET_PLAN.md](DATASET_PLAN.md) for dataset provenance and [backend/DATABASE.md](backend/DATABASE.md) for database details.
+The common source-case format, folder intake, triage, and reviewed-knowledge boundary are in place. The next work is measured automatic gap detection across imported cases, targeted questions for missing evidence, a gap dashboard, historical replay evaluation, and expert-departure impact analysis. OCR for scanned PDFs and authenticated reviewer roles are also outstanding. See [DATASET_PLAN.md](DATASET_PLAN.md) for dataset provenance and [backend/DATABASE.md](backend/DATABASE.md) for database details.
 
 ## Project layout
 

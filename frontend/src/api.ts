@@ -52,6 +52,9 @@ export type SourceCaseStatus = 'unreviewed' | 'needs_review' | 'reviewed' | 'rej
 export type UploadedFile = { id: string; path: string; file_type: string; content_sha256: string;
   imported_at: string; cases: number; linked_records: number };
 export type UploadedCollection = { slug: string; name: string; files: UploadedFile[] };
+export type CsvImportJob = { id: string | null; dataset_slug: string; path: string;
+  status: 'queued' | 'running' | 'complete' | 'failed';
+  total_rows: number; completed_rows: number; error: string | null };
 export type UploadedFileDetail = Pick<UploadedFile, 'id' | 'path' | 'file_type' | 'content_sha256'> & {
   dataset_slug: string; text_content: string | null };
 export type SourceCaseSummary = {
@@ -126,6 +129,14 @@ export const api = {
     return request<{ path: string; dataset_slug: string; status: 'imported' | 'unchanged'; cases: number; case_ids: string[] }>(
       '/api/intake/file', { method: 'POST', body: data });
   },
+  importCsv: (collection: string, relativePath: string, file: File) => {
+    const data = new FormData();
+    data.append('collection', collection);
+    data.append('relative_path', relativePath);
+    data.append('file', file);
+    return request<CsvImportJob>('/api/intake/csv-jobs', { method: 'POST', body: data });
+  },
+  csvImportJob: (id: string) => request<CsvImportJob>(`/api/intake/csv-jobs/${encodeURIComponent(id)}`),
   uploadedCollections: () => request<UploadedCollection[]>('/api/intake/collections'),
   uploadedFile: (id: string) => request<UploadedFileDetail>(`/api/intake/files/${encodeURIComponent(id)}`),
   editUploadedText: (id: string, text: string, expectedHash: string) =>

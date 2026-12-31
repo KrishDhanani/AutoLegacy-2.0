@@ -1,5 +1,5 @@
-import React, { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
-import { api } from '../api';
+import React, { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { api, type CsvImportJob } from '../api';
 
 type SelectedFile = { file: File; path: string };
 type DirectoryReader = { readEntries: (success: (entries: BrowserEntry[]) => void, failure?: (error: Error) => void) => void };
@@ -10,6 +10,12 @@ type BrowserEntry = {
 };
 
 const supported = /\.(txt|md|csv|json|pdf)$/i;
+const jobStorageKey = 'autolegacy-csv-import-jobs';
+
+function savedJobs(): CsvImportJob[] {
+  try { return JSON.parse(localStorage.getItem(jobStorageKey) || '[]') as CsvImportJob[]; }
+  catch { return []; }
+}
 
 async function entryFiles(entry: BrowserEntry, parent = ''): Promise<SelectedFile[]> {
   const path = parent ? `${parent}/${entry.name}` : entry.name;
@@ -38,6 +44,31 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
   const [progress, setProgress] = useState('');
   const [result, setResult] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
+  const [csvJobs, setCsvJobs] = useState<CsvImportJob[]>(savedJobs);
+  const onImportedRef = useRef(onImported);
+  onImportedRef.current = onImported;
+
+  useEffect(() => {
+    localStorage.setItem(jobStorageKey, JSON.stringify(csvJobs));
+  }, [csvJobs]);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      const pending = savedJobs().filter(job => job.id && (job.status === 'queued' || job.status === 'running'));
+      if (!pending.length) return;
+      const updated = await Promise.all(pending.map(async job => {
+        try { return await api.csvImportJob(job.id!); }
+        catch { return job; }
+      }));
+      if (!active) return;
+      setCsvJobs(current => current.map(job => updated.find(item => item.id === job.id) || job));
+      updated.filter(job => job.status === 'complete').forEach(job => onImportedRef.current(job.dataset_slug));
+    }
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   function addFiles(items: SelectedFile[]) {
     const accepted = items.filter(item => supported.test(item.path));
@@ -72,21 +103,28 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
     if (!files.length || !collection.trim()) return;
     setRunning(true); setErrors([]); setResult('');
     const failures: string[] = [];
-    let imported = 0, unchanged = 0, cases = 0, datasetSlug = '';
+    let imported = 0, unchanged = 0, cases = 0, queued = 0, datasetSlug = '';
     for (let index = 0; index < files.length; index++) {
       const item = files[index];
       setProgress(`Reading ${index + 1} of ${files.length}: ${item.path}`);
       try {
-        const outcome = await api.importSourceFile(collection.trim(), item.path, item.file);
-        datasetSlug = outcome.dataset_slug;
-        if (outcome.status === 'imported') { imported++; cases += outcome.cases; }
-        else unchanged++;
+        if (/\.csv$/i.test(item.path)) {
+          const job = await api.importCsv(collection.trim(), item.path, item.file);
+          datasetSlug = job.dataset_slug;
+          setCsvJobs(current => [...current.filter(existing => existing.id !== job.id || !job.id), job]);
+          if (job.status === 'complete') unchanged++; else queued++;
+        } else {
+          const outcome = await api.importSourceFile(collection.trim(), item.path, item.file);
+          datasetSlug = outcome.dataset_slug;
+          if (outcome.status === 'imported') { imported++; cases += outcome.cases; }
+          else unchanged++;
+        }
       } catch (issue) {
         failures.push(`${item.path}: ${issue instanceof Error ? issue.message : 'Import failed'}`);
       }
     }
     setRunning(false); setProgress(''); setErrors(failures);
-    setResult(`${imported} file${imported === 1 ? '' : 's'} imported, ${cases} case${cases === 1 ? '' : 's'} added; ${unchanged} unchanged; ${failures.length} failed.`);
+    setResult(`${imported} file${imported === 1 ? '' : 's'} imported, ${cases} case${cases === 1 ? '' : 's'} added; ${queued} CSV import${queued === 1 ? '' : 's'} started; ${unchanged} unchanged; ${failures.length} failed.`);
     if (datasetSlug) onImported(datasetSlug);
   }
 
@@ -94,7 +132,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
     <div className="section-label">Local document intake</div>
     <h2>Bring in a folder.</h2>
     <p>Drop folders or choose them below. AutoLegacy reads supported documents with the local model, saves the original text and quoted evidence, then adds unreviewed cases to this page.</p>
-    <p className="field-hint">Text, Markdown, CSV, JSON, and text-based PDF. Files are sent to this local server and local Ollama. Scanned PDFs need OCR.</p>
+    <p className="field-hint">Text, Markdown, CSV (up to 1,000 rows), JSON, and text-based PDF. Files are sent to this local server and local Ollama. CSV rows are processed in the background. Scanned PDFs need OCR.</p>
     <form onSubmit={submit}>
       <label>Collection name<input value={collection} maxLength={100} disabled={running} onChange={event => setCollection(event.target.value)} placeholder="e.g. North workshop records"/></label>
       <div className="folder-drop" onDragOver={event => event.preventDefault()} onDrop={drop}>
@@ -108,6 +146,10 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
       <button className="primary" disabled={running || !files.length || collection.trim().length < 2}>{running ? 'Importing…' : 'Extract into Case intake'}</button>
     </form>
     {progress && <p role="status" className="folder-progress">{progress}</p>}
+    {csvJobs.length > 0 && <div className="folder-selection" aria-label="CSV import progress"><strong>CSV imports</strong><ul>{csvJobs.map(job => <li key={job.id || `${job.dataset_slug}/${job.path}`}>
+      {job.path}: {job.completed_rows} of {job.total_rows} rows · {job.status}
+      {job.error && <> · {job.error} <button type="button" className="text-button" onClick={() => setCsvJobs(current => current.filter(item => item.id !== job.id))}>Dismiss</button></>}
+    </li>)}</ul></div>}
     {result && <p role="status" className="folder-result">{result}</p>}
     {errors.length > 0 && <div className="form-error" role="alert"><strong>Some files need attention:</strong><ul>{errors.slice(0, 10).map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
   </section>;

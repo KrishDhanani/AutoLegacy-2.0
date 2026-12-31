@@ -1,5 +1,6 @@
 import logging
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from threading import Lock
@@ -28,7 +29,17 @@ def create_app(settings=None, rag=None):
         capture = Capture(engine)
     audio = Transcriber(settings)
     query_log_lock = Lock()
-    app = FastAPI(title='AutoLegacy Demo RAG', version='0.3.0', description='Capture expert knowledge and retrieve grounded answers.')
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if settings.storage_backend == 'postgres':
+            from app.intake_jobs import resume_jobs
+            resume_jobs(engine.ollama)
+        yield
+
+    app = FastAPI(title='AutoLegacy Demo RAG', version='0.3.0',
+                  description='Capture expert knowledge and retrieve grounded answers.',
+                  lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                        allow_methods=['GET', 'POST', 'PUT', 'DELETE'], allow_headers=['Content-Type'])
 
@@ -75,6 +86,26 @@ def create_app(settings=None, rag=None):
                                        relative_path=relative_path, data=data,
                                        ollama=engine.ollama)
 
+    @app.post('/api/intake/csv-jobs')
+    async def intake_csv_job(collection: str = Form(..., min_length=2, max_length=100),
+                             relative_path: str = Form(..., min_length=1, max_length=400),
+                             file: UploadFile = File(...)):
+        require_source_store()
+        from app.folder_intake import MAX_BYTES
+        from app.intake_jobs import enqueue_csv
+        data = await file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        return await run_in_threadpool(enqueue_csv, collection=collection,
+                                       relative_path=relative_path, data=data,
+                                       ollama=engine.ollama)
+
+    @app.get('/api/intake/csv-jobs/{job_id}')
+    def intake_csv_job_status(job_id: str):
+        require_source_store()
+        from app.intake_jobs import job_status
+        return job_status(job_id)
+
     @app.get('/api/intake/collections')
     def intake_collections():
         require_source_store()
@@ -93,7 +124,11 @@ def create_app(settings=None, rag=None):
         from app.db import connect
         from app.file_store import replace_file
         with connect() as conn:
-            row = conn.execute('SELECT file_type FROM ingested_files WHERE id = %s', (file_id,)).fetchone()
+            row = conn.execute('''
+                SELECT f.file_type, d.name, f.relative_path
+                FROM ingested_files f JOIN datasets d ON d.slug = f.dataset_slug
+                WHERE f.id = %s
+            ''', (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Uploaded file not found')
         if row[0] not in {'.txt', '.md', '.csv', '.json'}:
@@ -102,6 +137,12 @@ def create_app(settings=None, rag=None):
         from app.folder_intake import MAX_BYTES
         if len(data) > MAX_BYTES:
             raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        if row[0] == '.csv':
+            from app.intake_jobs import enqueue_csv
+            return await run_in_threadpool(enqueue_csv, collection=row[1],
+                                           relative_path=row[2], data=data,
+                                           ollama=engine.ollama, replace_file_id=file_id,
+                                           expected_hash=request.expected_hash)
         return await run_in_threadpool(replace_file, file_id, data, engine.ollama,
                                        request.expected_hash)
 
@@ -113,8 +154,11 @@ def create_app(settings=None, rag=None):
         from app.folder_intake import MAX_BYTES
         from app.file_store import replace_file
         with connect() as conn:
-            row = conn.execute('SELECT relative_path FROM ingested_files WHERE id = %s',
-                               (file_id,)).fetchone()
+            row = conn.execute('''
+                SELECT f.relative_path, d.name
+                FROM ingested_files f JOIN datasets d ON d.slug = f.dataset_slug
+                WHERE f.id = %s
+            ''', (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Uploaded file not found')
         if not file.filename or PurePosixPath(file.filename).suffix.lower() != PurePosixPath(row[0]).suffix.lower():
@@ -122,6 +166,12 @@ def create_app(settings=None, rag=None):
         data = await file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise HTTPException(413, 'File exceeds the 2 MB local intake limit')
+        if PurePosixPath(row[0]).suffix.lower() == '.csv':
+            from app.intake_jobs import enqueue_csv
+            return await run_in_threadpool(enqueue_csv, collection=row[1],
+                                           relative_path=row[0], data=data,
+                                           ollama=engine.ollama, replace_file_id=file_id,
+                                           expected_hash=expected_hash)
         return await run_in_threadpool(replace_file, file_id, data, engine.ollama, expected_hash)
 
     @app.delete('/api/intake/files/{file_id}')
