@@ -26,9 +26,11 @@ function existingValue(fields: SourceCaseDetail['fields'], name: EditableField):
   return typeof value === 'string' ? value : Array.isArray(value) ? (value[0] || '') : '';
 }
 
-export function SourceCasesPage({ openInterview, openUploads }: {
+export function SourceCasesPage({ openInterview, openUploads, focusCaseId, clearFocusCase }: {
   openInterview: (source: { id: string; label: string }) => void;
   openUploads: () => void;
+  focusCaseId: string | null;
+  clearFocusCase: () => void;
 }) {
   const [summary, setSummary] = useState<SourceCaseSummary | null>(null);
   const [page, setPage] = useState<SourceCasePage | null>(null);
@@ -76,16 +78,21 @@ export function SourceCasesPage({ openInterview, openUploads }: {
     return () => { active = false; };
   }, [dataset, status, query, offset, refresh]);
 
-  async function inspect(id: string) {
+  async function inspect(id: string, fromGap = false) {
     setSelected(null); setDetailLoading(true); setError(''); setNotice('');
     try {
       const item = await api.sourceCase(id);
       setSelected(item); setNote(item.triage_note); setReviewerExpertId(item.triaged_expert_id || '');
+      if (fromGap) { setDataset(item.dataset_slug); setStatus(''); setQueryInput(item.source_record_id); setQuery(item.source_record_id); setOffset(0); }
       setEditField('reported_problem'); setEditValue(existingValue(item.fields, 'reported_problem'));
       setEditQuote(item.fields.field_evidence?.reported_problem?.[0] || ''); setAppendField(false);
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Could not open this case.'); }
     finally { setDetailLoading(false); }
   }
+
+  useEffect(() => {
+    if (focusCaseId) { void inspect(focusCaseId, true); clearFocusCase(); }
+  }, [focusCaseId]);
 
   async function triage(next: 'needs_review' | 'reviewed' | 'rejected') {
     if (!selected || !reviewerExpertId) { setError('Select an expert before deciding.'); return; }

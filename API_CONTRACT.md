@@ -86,6 +86,8 @@ Body: `{"kind":"gap","question":"buy new tyre","topic":"Knowledge gap","details"
 
 `GET /api/feedback` lists reports, including status, expert questions, reporter replies and linked knowledge. `POST /api/feedback/{gap_id}/actions` accepts `{"action":"ask_clarification","text":"When does it happen?"}`, `reply`, `add_expert_note`, or `{"action":"resolve","linked_knowledge_id":"approved-record-id"}`. Resolving requires an approved knowledge record. This local workflow has no accounts or notifications.
 
+In PostgreSQL mode, source-case gap reports also include `source_case_id`, `origin`, `detection_reason`, and `suggested_question`. `GET /api/gaps/dashboard` returns status counts, checked and eligible triaged automotive case counts, and recurring open topics. `POST /api/gaps/scan?limit=25` checks up to 50 previously unchecked triaged automotive cases per call and returns outcome counts and the remaining number. Progress is stored in PostgreSQL. `force=true&after=<cursor>` permits a deliberate rescan. A single-case triage or field correction triggers the same check. A source-case gap only resolves through an approved interview linked to that same case with a matching problem, observed test, confirmed cause, and repair. These scan endpoints return **409** in JSON mode.
+
 ## POST /api/interview/extract
 
 Body: `{"expert_id":"expert-01","transcript":"Expert interview text"}` (nonempty, at most 20,000 characters). Returns a full Knowledge object with `review_status: "draft"` without saving. Only explicitly supplied facts are extracted; missing fields stay null/empty. **404** unknown expert, **422** no useful automotive problem.

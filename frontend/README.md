@@ -10,7 +10,7 @@ The React and Vite frontend is the local interface for approved-knowledge search
 | Ask (`#questions`) | Searches approved cases, shows citations and contributors, requests clarification when useful, and lets users report missing knowledge. |
 | Experts (`#experts`) | Lists profiles, adds a local expert, and shows each expert's approved knowledge and linked resolved gaps. |
 | Interview (`#interview`) | Captures text or audio, extracts an editable draft, submits it, and supports review before it becomes searchable. |
-| Knowledge gaps (`#gaps`) | Shows reports, clarification messages, review notes, and resolution linked to approved knowledge. |
+| Knowledge gaps (`#gaps`) | Shows a status dashboard and recurring topics, scans triaged automotive cases in batches, suggests a follow-up question, links to the source case and interview, and tracks review through resolution. |
 | Case intake (`#intake`) | Uploads folders, browses imported cases, inspects original text and extraction quotes, corrects fields, and records triage decisions. |
 | Uploaded files (`#uploads`) | Searches stored collections, browses folder trees, edits text, replaces files, and deletes files, folders, or collections. Case intake links to this page. |
 

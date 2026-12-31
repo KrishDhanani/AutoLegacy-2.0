@@ -168,9 +168,20 @@ class GapMessage(Model):
 class GapRecord(FeedbackInput):
     id: str
     created_at: str
-    status: Literal['open', 'awaiting_clarification', 'awaiting_review', 'resolved'] = 'open'
+    status: Literal['open', 'awaiting_clarification', 'awaiting_review', 'resolved', 'dismissed'] = 'open'
     messages: list[GapMessage] = Field(default_factory=list)
     linked_knowledge_id: str | None = None
+    source_case_id: str | None = None
+    origin: Literal['manual', 'source_case'] = 'manual'
+    detection_reason: str | None = None
+    suggested_question: str | None = None
+
+
+class GapDashboard(Model):
+    statuses: dict[str, int]
+    checked_cases: int
+    eligible_cases: int
+    recurring_topics: list[dict]
 
 
 class GapAction(Model):

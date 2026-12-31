@@ -73,7 +73,7 @@ AUTOLEGACY_TEST_DATABASE_URL=postgresql:///autolegacy python -m pytest -q tests/
 
 ## Next database steps
 
-1. Define and evaluate automated gap detection over the triaged source cases. A complaint remains an unverified report unless an expert establishes a cause and repair.
+1. Evaluate the new conservative gap detector over labeled triaged cases, including false positives and missed gaps. A complaint remains an unverified report unless an expert establishes a cause and repair. Single-case triage checks automatically; the Gap page scans previously triaged automotive cases in batches and stores each check in `source_case_gap_checks`. Detected gaps retain a source-case link and targeted question. Approval closes a source gap only for a matching, source-linked interview with a confirmed cause and repair.
 2. Expand the evaluation set for the newly imported interviews and future datasets. Add section-sized passages only if they improve the labeled results.
 3. Implement keyword plus vector retrieval at dataset scale, then repeat evaluation before adding those cases to the live search path.
 4. Add account roles and reviewer authentication before any public deployment. Selecting a stored expert records attribution but does not authenticate the reviewer.

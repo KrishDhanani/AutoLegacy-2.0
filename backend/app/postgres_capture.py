@@ -8,7 +8,23 @@ from psycopg.types.json import Jsonb
 
 from app.capture import Capture, validate_expert_photo
 from app.db import connect
+from app.rag import matches_topic
 from app.schemas import Expert, GapMessage, GapRecord, Knowledge
+
+
+def supports_source_case(conn, case_id, record):
+    row = conn.execute('SELECT extracted_fields FROM source_cases WHERE id = %s', (case_id,)).fetchone()
+    if not row:
+        return False
+    fields = row[0]
+    subject = fields.get('subject') or {}
+    for field, value in (('make', record.vehicle_make), ('model', record.vehicle_model)):
+        expected = subject.get(field)
+        if expected and value and expected.casefold() != value.casefold():
+            return False
+    return bool(fields.get('reported_problem') and record.diagnostic_steps
+                and record.observed_test_results and record.confirmed_cause and record.solution
+                and matches_topic(fields['reported_problem'], record))
 
 
 class PostgresCapture(Capture):
@@ -67,6 +83,12 @@ class PostgresCapture(Capture):
                 ''', (record.id, request.source_case_id, record.expert_id, record.problem,
                       Jsonb(record.model_dump(mode='json')), record.original_transcript,
                       'synthetic' if expert.synthetic else 'real'))
+                if request.source_case_id:
+                    conn.execute('''
+                        UPDATE gaps SET status = 'awaiting_review', updated_at = now()
+                        WHERE source_case_id = %s AND origin = 'source_case'
+                          AND status NOT IN ('resolved', 'dismissed')
+                    ''', (request.source_case_id,))
         return record
 
     def pending(self):
@@ -76,7 +98,7 @@ class PostgresCapture(Capture):
     def review(self, record_id, request):
         with connect() as conn:
             row = conn.execute('''
-                SELECT content, review_status FROM knowledge_records WHERE id = %s
+                SELECT content, review_status, source_case_id FROM knowledge_records WHERE id = %s
             ''', (record_id,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Knowledge record not found')
@@ -110,6 +132,29 @@ class PostgresCapture(Capture):
                 ''', (record_id, request.decision, request.reviewer))
                 if passage is not None:
                     self.engine.database.upsert_passage(conn, updated, passage, vector)
+                if row[2]:
+                    if request.decision == 'approved' and supports_source_case(conn, row[2], updated):
+                        conn.execute('''
+                            UPDATE gaps SET status = 'resolved', linked_knowledge_id = %s,
+                                updated_at = now()
+                            WHERE source_case_id = %s AND origin = 'source_case'
+                              AND status NOT IN ('resolved', 'dismissed')
+                        ''', (record_id, row[2]))
+                        conn.execute('''
+                            UPDATE source_case_gap_checks SET outcome = 'supported',
+                                matched_knowledge_id = %s, checked_at = now()
+                            WHERE source_case_id = %s
+                        ''', (record_id, row[2]))
+                    else:
+                        another_pending = conn.execute('''
+                            SELECT 1 FROM knowledge_records
+                            WHERE source_case_id = %s AND review_status = 'pending' LIMIT 1
+                        ''', (row[2],)).fetchone()
+                        conn.execute('''
+                            UPDATE gaps SET status = %s, updated_at = now()
+                            WHERE source_case_id = %s AND origin = 'source_case'
+                              AND status = 'awaiting_review'
+                        ''', ('awaiting_review' if another_pending else 'open', row[2]))
         return updated
 
     def feedback(self, request):
@@ -126,7 +171,8 @@ class PostgresCapture(Capture):
         with connect() as conn:
             rows = conn.execute('''
                 SELECT id, kind, question, topic, details, email, status,
-                       linked_knowledge_id, created_at
+                       linked_knowledge_id, created_at, source_case_id, origin,
+                       detection_reason, suggested_question
                 FROM gaps ORDER BY created_at, id
             ''').fetchall()
             messages = conn.execute('''
@@ -140,18 +186,20 @@ class PostgresCapture(Capture):
         return [GapRecord(id=row[0], kind=row[1], question=row[2], topic=row[3],
                           details=row[4], email=row[5], status=row[6],
                           linked_knowledge_id=row[7], created_at=row[8].isoformat(),
+                          source_case_id=row[9], origin=row[10], detection_reason=row[11],
+                          suggested_question=row[12],
                           messages=by_gap.get(row[0], [])) for row in rows]
 
     def gap_action(self, gap_id, request):
         with connect() as conn:
             with conn.transaction():
-                row = conn.execute('SELECT status FROM gaps WHERE id = %s FOR UPDATE',
+                row = conn.execute('SELECT status, source_case_id FROM gaps WHERE id = %s FOR UPDATE',
                                    (gap_id,)).fetchone()
                 if not row:
                     raise HTTPException(404, 'Gap report not found')
                 status = row[0]
-                if status == 'resolved':
-                    raise HTTPException(409, 'Resolved gaps cannot be changed')
+                if status in {'resolved', 'dismissed'}:
+                    raise HTTPException(409, 'Closed gaps cannot be changed')
                 text = request.text.strip()
                 if request.action == 'ask_clarification':
                     if status not in {'open', 'awaiting_review'} or not text:
@@ -169,11 +217,14 @@ class PostgresCapture(Capture):
                     if status not in {'open', 'awaiting_review'} or not request.linked_knowledge_id:
                         raise HTTPException(422, 'Link approved knowledge before resolving the gap')
                     approved = conn.execute('''
-                        SELECT 1 FROM knowledge_records
+                        SELECT source_case_id, content FROM knowledge_records
                         WHERE id = %s AND review_status = 'approved'
                     ''', (request.linked_knowledge_id,)).fetchone()
                     if not approved:
                         raise HTTPException(422, 'Linked knowledge must exist and be approved')
+                    if row[1] and (approved[0] != row[1] or not supports_source_case(
+                            conn, row[1], Knowledge.model_validate(approved[1]))):
+                        raise HTTPException(422, 'This source gap needs a matching approved interview with observed tests, a cause, and a repair')
                     next_status, role = 'resolved', None
                 if role:
                     conn.execute('''

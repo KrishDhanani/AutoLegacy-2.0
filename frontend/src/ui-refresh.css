@@ -159,7 +159,24 @@ body { background: #f4f3ee; }
 .gap-status-awaiting_clarification { background: #fff0d9; color: #76521f; }
 .gap-status-awaiting_review { background: #e8e8f7; color: #4a4b83; }
 .gap-status-resolved { background: #e1f3e7; color: #2e7143; }
+.gap-status-dismissed { background: #eceff1; color: #596a73; }
 .knowledge-search-results .secondary { background: #f4f8f7; border-color: #d7e5e3; }
+.gap-dashboard { display: grid; gap: 18px; margin: 24px 0; }
+.gap-dashboard-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.gap-dashboard-stats button { display: grid; gap: 4px; text-align: left; padding: 18px; border: 1px solid #dce5e7; border-radius: 10px; background: white; color: #355361; cursor: pointer; }
+.gap-dashboard-stats button.selected, .gap-filters button.selected { border-color: #c75836; background: #fff5ef; }
+.gap-dashboard-stats strong { font: 700 34px 'Barlow Condensed', sans-serif; color: #182e37; }
+.gap-scan, .gap-topics { padding: 18px; border: 1px solid #dce5e7; border-radius: 10px; background: white; }
+.gap-scan { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.gap-scan p { margin: 0; line-height: 1.5; }
+.gap-scan .secondary { min-width: 180px; }
+.gap-topics ul { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 12px 0 0; list-style: none; }
+.gap-topics li { padding: 8px 11px; border-radius: 5px; background: #f1f5f4; }
+.gap-topics li span { font-weight: 700; color: #bd5637; }
+.gap-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.gap-filters button { padding: 9px 13px; border: 1px solid #dce5e7; border-radius: 6px; background: white; color: #355361; cursor: pointer; }
+.gap-source-links { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 10px 0; }
+.gap-suggestion { padding: 15px; border-left: 3px solid #bf623d; background: #fff7f0; }
 
 @media (max-width: 1000px) {
   .topbar nav { gap: 0; }
@@ -170,6 +187,8 @@ body { background: #f4f3ee; }
   .interview-guide { order: 0; }
 }
 @media (max-width: 620px) {
+  .gap-dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gap-scan { align-items: stretch; flex-direction: column; }
   .topbar { min-height: 68px; }
   .topbar nav.open { top: 68px; }
   .page-content { width: calc(100% - 28px); margin-top: 16px; }

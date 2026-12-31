@@ -43,10 +43,16 @@ export type ExpertProfile = {
 export type KnowledgeDraft = Pick<Knowledge, 'problem' | 'vehicle_make' | 'vehicle_model' | 'engine_type' | 'symptoms' | 'operating_conditions' | 'possible_causes' | 'diagnostic_steps' | 'observed_test_results' | 'confirmed_cause' | 'solution' | 'expert_insight' | 'common_mistakes' | 'safety_precautions'>;
 export type FeedbackInput = { kind: 'gap' | 'expert'; question: string; topic: string; details: string; email: string };
 export type GapRecord = FeedbackInput & {
-  id: string; created_at: string; status: 'open' | 'awaiting_clarification' | 'awaiting_review' | 'resolved';
+  id: string; created_at: string; status: 'open' | 'awaiting_clarification' | 'awaiting_review' | 'resolved' | 'dismissed';
   messages: { role: 'expert' | 'reporter'; text: string; created_at: string }[];
   linked_knowledge_id: string | null;
+  source_case_id: string | null; origin: 'manual' | 'source_case';
+  detection_reason: string | null; suggested_question: string | null;
 };
+export type GapDashboard = { statuses: Record<GapRecord['status'], number>;
+  checked_cases: number; eligible_cases: number;
+  recurring_topics: { topic: string; cases: number }[] };
+export type GapScan = { processed: number; outcomes: { gap: number; supported: number; skipped: number; failed: number }; remaining: number; next_cursor: string | null };
 export type GapAction = { action: 'ask_clarification' | 'reply' | 'add_expert_note' | 'resolve'; text?: string; linked_knowledge_id?: string };
 export type SourceCaseStatus = 'unreviewed' | 'needs_review' | 'reviewed' | 'rejected';
 export type UploadedFile = { id: string; path: string; file_type: string; content_sha256: string;
@@ -188,6 +194,8 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   }),
   gaps: () => request<GapRecord[]>('/api/feedback'),
+  gapDashboard: () => request<GapDashboard>('/api/gaps/dashboard'),
+  scanSourceGaps: () => request<GapScan>('/api/gaps/scan?limit=25', { method: 'POST' }),
   gapAction: (id: string, data: GapAction) => request<GapRecord>(`/api/feedback/${encodeURIComponent(id)}/actions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   }),

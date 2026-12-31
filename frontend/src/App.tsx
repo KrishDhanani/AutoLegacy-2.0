@@ -31,6 +31,7 @@ function App() {
   const [expertsError, setExpertsError] = useState('');
   const [selectedExpert, setSelectedExpert] = useState('');
   const [interviewSource, setInterviewSource] = useState<{ id: string; label: string } | null>(null);
+  const [intakeSourceId, setIntakeSourceId] = useState<string | null>(null);
   function scrollToSection(target: string) {
     if (target === 'home' || target === 'questions' || target === 'experts' || target === 'interview' || target === 'gaps' || target === 'intake' || target === 'uploads') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     const element = document.getElementById(target);
@@ -56,6 +57,7 @@ function App() {
   useEffect(() => { requestAnimationFrame(() => scrollToSection(location.hash.slice(1) || 'home')); }, [page]);
   function interview(expert: Expert) { setSelectedExpert(expert.id); navigate('interview'); }
   function interviewFromSource(source: { id: string; label: string }) { navigate('interview'); setInterviewSource(source); }
+  function openSourceCase(id: string) { setIntakeSourceId(id); navigate('intake'); }
   const contributors = result?.sources.map(source => experts.find(expert => expert.id === source.expert_id)).filter((expert): expert is Expert => !!expert) || [];
   const shownExperts = [...new Map(contributors.map(expert => [expert.id, expert])).values()];
   const asksForPrice = /\b(buy|purchase|prices?|costs?|shopping)\b|\bhow much\b/i.test(submitted);
@@ -99,7 +101,7 @@ function App() {
       <button className="nav-cta" onClick={() => navigate('questions')}>Ask a question <span aria-hidden="true">↗</span></button>
       <button className="menu-toggle" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><span/><span/><span/></button>
     </header>
-    {page === 'interview' ? <InterviewPage experts={experts} selectedExpert={selectedExpert} sourceCase={interviewSource} clearSourceCase={() => setInterviewSource(null)} navigate={navigate}/> : page === 'gaps' ? <GapPage navigate={navigate}/> : page === 'intake' ? <SourceCasesPage openInterview={interviewFromSource} openUploads={() => navigate('uploads')}/> : page === 'uploads' ? <UploadedFilesPage navigate={navigate}/> : <main id={page === 'home' ? 'home' : undefined} className={`page-content ${page === 'questions' ? 'ask-page' : page === 'experts' ? 'experts-page' : 'home-page'}`}>
+    {page === 'interview' ? <InterviewPage experts={experts} selectedExpert={selectedExpert} sourceCase={interviewSource} clearSourceCase={() => setInterviewSource(null)} navigate={navigate}/> : page === 'gaps' ? <GapPage navigate={navigate} openCase={openSourceCase} openInterview={interviewFromSource}/> : page === 'intake' ? <SourceCasesPage openInterview={interviewFromSource} openUploads={() => navigate('uploads')} focusCaseId={intakeSourceId} clearFocusCase={() => setIntakeSourceId(null)}/> : page === 'uploads' ? <UploadedFilesPage navigate={navigate}/> : <main id={page === 'home' ? 'home' : undefined} className={`page-content ${page === 'questions' ? 'ask-page' : page === 'experts' ? 'experts-page' : 'home-page'}`}>
       {page === 'home' && <>
       <section className="hero cinematic-hero" aria-label="AutoLegacy introduction" onPointerMove={event => { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; const bounds = event.currentTarget.getBoundingClientRect(); event.currentTarget.style.setProperty('--pointer-x', `${(event.clientX - bounds.left) / bounds.width - .5}`); event.currentTarget.style.setProperty('--pointer-y', `${(event.clientY - bounds.top) / bounds.height - .5}`); }} onPointerLeave={event => { event.currentTarget.style.setProperty('--pointer-x', '0'); event.currentTarget.style.setProperty('--pointer-y', '0'); }}>
         <div className="hero-scene" aria-hidden="true"/>

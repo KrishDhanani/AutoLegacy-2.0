@@ -512,3 +512,130 @@ def test_postgres_new_expert_and_rejected_interview_stay_out_of_search(postgres_
         with connect() as conn:
             assert conn.execute('SELECT count(*) FROM approved_search_passages WHERE knowledge_record_id = %s',
                                 (record_id,)).fetchone()[0] == 0
+
+
+def test_automatic_gap_question_review_and_dashboard(postgres_app):
+    app, _, _ = postgres_app
+    case = ('incident-1', '1', 'The 2020 GMC Terrain stalls after warming up.',
+            common_case(kind='vehicle', make='GMC', model='Terrain', year='2020',
+                        component='Engine', reported_problem='Stalls after warming up'), None)
+    with connect() as conn:
+        import_cases(conn, slug='test-gap-flow', name='Gap workflow', data_type='owner_complaint',
+                     source_url=None, license_note='test', cases=[case])
+    with TestClient(app) as client:
+        assert client.get('/api/gaps/dashboard').json()['eligible_cases'] == 0
+        triaged = client.post('/api/source-cases/incident-1/triage', json={
+            'status': 'needs_review', 'reviewer_expert_id': 'expert-01',
+            'note': 'Needs diagnostic evidence.',
+        })
+        assert triaged.status_code == 200, triaged.text
+        gaps = client.get('/api/feedback').json()
+        assert len(gaps) == 1 and gaps[0]['source_case_id'] == 'incident-1'
+        assert gaps[0]['origin'] == 'source_case'
+        assert gaps[0]['suggested_question'] == 'What diagnostic test was performed for this problem?'
+        gap_id = gaps[0]['id']
+        dashboard = client.get('/api/gaps/dashboard').json()
+        assert dashboard['statuses']['open'] == 1
+        assert dashboard['checked_cases'] == dashboard['eligible_cases'] == 1
+        assert dashboard['recurring_topics'][0] == {'topic': 'Engine', 'cases': 1}
+        assert client.post('/api/gaps/scan').json()['processed'] == 0
+        scan = client.post('/api/gaps/scan', params={'limit': 25, 'force': True}).json()
+        assert scan['processed'] == 1 and scan['outcomes']['gap'] == 1
+        assert len(client.get('/api/feedback').json()) == 1
+
+        question = client.post(f'/api/feedback/{gap_id}/actions', json={
+            'action': 'ask_clarification', 'text': gaps[0]['suggested_question'],
+        })
+        assert question.json()['status'] == 'awaiting_clarification'
+        assert client.post(f'/api/feedback/{gap_id}/actions', json={
+            'action': 'reply', 'text': 'A technician tested the fuel pump.',
+        }).json()['status'] == 'open'
+
+        saved = client.post('/api/knowledge', json={
+            'source_case_id': 'incident-1', 'expert_id': 'expert-01',
+            'transcript': 'The fuel pump pressure was low. I replaced the pump and verified pressure.',
+            'knowledge': {
+                'problem': 'Terrain stalls after warming up', 'vehicle_make': 'GMC',
+                'vehicle_model': 'Terrain', 'engine_type': None,
+                'symptoms': ['Stalls after warming up'], 'operating_conditions': ['Warm engine'],
+                'possible_causes': [], 'diagnostic_steps': ['Tested fuel pump pressure'],
+                'observed_test_results': ['Low pump pressure'],
+                'confirmed_cause': 'Failed fuel pump', 'solution': 'Replaced pump and verified pressure',
+                'expert_insight': None, 'common_mistakes': [], 'safety_precautions': [],
+            },
+        })
+        assert saved.status_code == 201, saved.text
+        assert client.get('/api/feedback').json()[0]['status'] == 'awaiting_review'
+        assert client.post(f'/api/feedback/{gap_id}/actions', json={
+            'action': 'resolve', 'linked_knowledge_id': saved.json()['id'],
+        }).status_code == 422
+        approved = client.post(f"/api/knowledge/{saved.json()['id']}/review", json={
+            'decision': 'approved', 'reviewer': 'Local reviewer',
+        })
+        assert approved.status_code == 200, approved.text
+        resolved = client.get('/api/feedback').json()[0]
+        assert resolved['status'] == 'resolved' and resolved['linked_knowledge_id'] == saved.json()['id']
+        assert client.get('/api/gaps/dashboard').json()['statuses']['resolved'] == 1
+
+
+def test_unrelated_source_linked_approval_does_not_close_gap(postgres_app):
+    app, _, _ = postgres_app
+    case = ('incident-2', '2', 'GMC Terrain overheats in traffic.',
+            common_case(kind='vehicle', make='GMC', model='Terrain',
+                        reported_problem='Overheats in traffic'), None)
+    with connect() as conn:
+        import_cases(conn, slug='test-gap-mismatch', name='Gap mismatch', data_type='owner_complaint',
+                     source_url=None, license_note='test', cases=[case])
+    with TestClient(app) as client:
+        client.post('/api/source-cases/incident-2/triage', json={
+            'status': 'reviewed', 'reviewer_expert_id': 'expert-01', 'note': '',
+        })
+        gap_id = client.get('/api/feedback').json()[0]['id']
+        saved = client.post('/api/knowledge', json={
+            'source_case_id': 'incident-2', 'expert_id': 'expert-01',
+            'transcript': 'Ford Focus tyre pressure warning. Tested the sensor and replaced it.',
+            'knowledge': {
+                'problem': 'Tyre pressure warning', 'vehicle_make': 'Ford',
+                'vehicle_model': 'Focus', 'engine_type': None,
+                'symptoms': ['Tyre pressure warning'], 'operating_conditions': [],
+                'possible_causes': [], 'diagnostic_steps': ['Tested sensor'],
+                'observed_test_results': ['Sensor failed'],
+                'confirmed_cause': 'Failed sensor', 'solution': 'Replaced sensor',
+                'expert_insight': None, 'common_mistakes': [], 'safety_precautions': [],
+            },
+        }).json()
+        approved = client.post(f"/api/knowledge/{saved['id']}/review", json={
+            'decision': 'approved', 'reviewer': 'Local reviewer',
+        })
+        assert approved.status_code == 200, approved.text
+        assert client.get('/api/feedback').json()[0]['status'] == 'open'
+        assert client.post(f'/api/feedback/{gap_id}/actions', json={
+            'action': 'resolve', 'linked_knowledge_id': saved['id'],
+        }).status_code == 422
+        rejected_source = client.post('/api/source-cases/incident-2/triage', json={
+            'status': 'rejected', 'reviewer_expert_id': 'expert-01',
+            'note': 'This source describes an unrelated incident.',
+        })
+        assert rejected_source.status_code == 200
+        assert client.get('/api/feedback').json()[0]['status'] == 'dismissed'
+        assert client.get('/api/gaps/dashboard').json()['eligible_cases'] == 0
+
+
+def test_batch_gap_scan_resumes_from_database_checks(postgres_app):
+    app, _, _ = postgres_app
+    cases = [(f'older-{number}', str(number), 'GMC Terrain has a coolant leak.',
+              common_case(kind='vehicle', make='GMC', model='Terrain',
+                          reported_problem='Coolant leak'), None)
+             for number in range(3)]
+    with connect() as conn:
+        import_cases(conn, slug='test-gap-batch', name='Older triaged cases',
+                     data_type='owner_complaint', source_url=None, license_note='test', cases=cases)
+        conn.execute("UPDATE source_cases SET triage_status = 'reviewed' WHERE dataset_slug = 'test-gap-batch'")
+    with TestClient(app) as client:
+        first = client.post('/api/gaps/scan', params={'limit': 2}).json()
+        assert first['processed'] == 2 and first['remaining'] == 1
+        second = client.post('/api/gaps/scan', params={'limit': 2}).json()
+        assert second['processed'] == 1 and second['remaining'] == 0
+        assert client.post('/api/gaps/scan', params={'limit': 2}).json()['processed'] == 0
+        assert client.get('/api/gaps/dashboard').json()['checked_cases'] == 3
+        assert len(client.get('/api/feedback').json()) == 3

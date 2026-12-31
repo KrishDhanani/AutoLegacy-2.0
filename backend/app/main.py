@@ -14,7 +14,7 @@ from app.config import load_settings
 from app.ollama import OllamaError
 from app.rag import RAG
 from app.capture import Capture, Transcriber
-from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, ExpertProfile, ExpertKnowledgeSummary, ExpertResolvedGap, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, InterviewInput, SaveKnowledge, KnowledgeReview, SourceCaseStatus, SourceCasePage, SourceCaseSummary, SourceCaseDetail, SourceCaseTriage, SourceCaseFieldCorrection, FileBulkTriage, FileTextEdit
+from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, ExpertProfile, ExpertKnowledgeSummary, ExpertResolvedGap, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, GapDashboard, InterviewInput, SaveKnowledge, KnowledgeReview, SourceCaseStatus, SourceCasePage, SourceCaseSummary, SourceCaseDetail, SourceCaseTriage, SourceCaseFieldCorrection, FileBulkTriage, FileTextEdit
 
 
 def create_app(settings=None, rag=None):
@@ -230,13 +230,26 @@ def create_app(settings=None, rag=None):
     def triage_source_case(case_id: str, request: SourceCaseTriage):
         require_source_store()
         from app.source_cases import triage
-        return triage(case_id, request)
+        result = triage(case_id, request)
+        try:
+            from app.gap_detection import check_case
+            check_case(case_id, engine)
+        except Exception:
+            logging.getLogger(__name__).exception('Gap assessment failed after triage for %s', case_id)
+        return result
 
     @app.post('/api/source-cases/{case_id}/fields', response_model=SourceCaseDetail)
     def correct_source_field(case_id: str, request: SourceCaseFieldCorrection):
         require_source_store()
         from app.source_cases import correct_field
-        return correct_field(case_id, request)
+        result = correct_field(case_id, request)
+        if result.triage_status in {'needs_review', 'reviewed'}:
+            try:
+                from app.gap_detection import check_case
+                check_case(case_id, engine)
+            except Exception:
+                logging.getLogger(__name__).exception('Gap assessment failed after correction for %s', case_id)
+        return result
 
     @app.get('/api/knowledge/search', response_model=list[KnowledgeOption])
     def search_knowledge(q: str = Query(default='', max_length=100)):
@@ -304,6 +317,20 @@ def create_app(settings=None, rag=None):
     @app.get('/api/feedback', response_model=list[GapRecord])
     def gaps():
         return capture.gaps()
+
+    @app.get('/api/gaps/dashboard', response_model=GapDashboard)
+    def gap_dashboard():
+        require_source_store()
+        from app.gap_detection import dashboard
+        return dashboard()
+
+    @app.post('/api/gaps/scan')
+    def scan_source_gaps(after: str = Query(default='', max_length=200),
+                         limit: int = Query(default=25, ge=1, le=50),
+                         force: bool = False):
+        require_source_store()
+        from app.gap_detection import scan_cases
+        return scan_cases(engine, after=after, limit=limit, force=force)
 
     @app.post('/api/feedback/{gap_id}/actions', response_model=GapRecord)
     def gap_action(gap_id: str, request: GapAction):
