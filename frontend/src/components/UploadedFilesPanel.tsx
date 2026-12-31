@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, type CsvImportJob, type UploadedCollection, type UploadedFile, type UploadedFileDetail } from '../api';
+import { BulkFileTriage } from './BulkFileTriage';
 
 type Folder = { name: string; path: string; folders: Map<string, Folder>; files: UploadedFile[] };
 
@@ -141,6 +142,13 @@ export function UploadedFilesPanel({ refresh, onChanged }: { refresh: number; on
     {selected ? <div className="uploaded-file-detail">
       <h3>{selected.path}</h3>
       <p>{selected.cases} extracted case(s) · {selected.linked_records} linked record(s)</p>
+      {detail && selected.unreviewed_cases > 0 && (selected.import_status === null || selected.import_status === 'complete') &&
+        <BulkFileTriage fileId={detail.id} path={detail.path} contentHash={detail.content_sha256}
+          count={selected.unreviewed_cases} onTriaged={outcome => {
+            setSelected(current => current ? { ...current, unreviewed_cases: Math.max(0, current.unreviewed_cases - outcome.triaged) } : null);
+            onChanged();
+          }}/>}
+      {selected.import_status && selected.import_status !== 'complete' && <p>Finish CSV extraction before bulk triage.</p>}
       {detail && <>
         {detail.text_content !== null && <label>Stored file text<textarea value={text} onChange={event => setText(event.target.value)} rows={10} maxLength={2_000_000} disabled={busy}/></label>}
         {detail.text_content !== null && <button type="button" className="secondary" disabled={busy || text === detail.text_content || !text.trim()} onClick={saveText}>Save and re-extract</button>}

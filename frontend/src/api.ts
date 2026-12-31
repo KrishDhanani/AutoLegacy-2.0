@@ -50,11 +50,14 @@ export type GapRecord = FeedbackInput & {
 export type GapAction = { action: 'ask_clarification' | 'reply' | 'add_expert_note' | 'resolve'; text?: string; linked_knowledge_id?: string };
 export type SourceCaseStatus = 'unreviewed' | 'needs_review' | 'reviewed' | 'rejected';
 export type UploadedFile = { id: string; path: string; file_type: string; content_sha256: string;
-  imported_at: string; cases: number; linked_records: number };
+  imported_at: string; cases: number; linked_records: number; unreviewed_cases: number;
+  import_status: 'queued' | 'running' | 'complete' | 'failed' | null };
 export type UploadedCollection = { slug: string; name: string; files: UploadedFile[] };
 export type CsvImportJob = { id: string | null; dataset_slug: string; path: string;
   status: 'queued' | 'running' | 'complete' | 'failed';
-  total_rows: number; completed_rows: number; error: string | null };
+  total_rows: number; completed_rows: number; error: string | null;
+  file_id: string; content_sha256: string; unreviewed_cases: number };
+export type BulkTriageResult = { path: string; total_cases: number; triaged: number; unchanged: number };
 export type UploadedFileDetail = Pick<UploadedFile, 'id' | 'path' | 'file_type' | 'content_sha256'> & {
   dataset_slug: string; text_content: string | null };
 export type SourceCaseSummary = {
@@ -126,9 +129,13 @@ export const api = {
     data.append('collection', collection);
     data.append('relative_path', relativePath);
     data.append('file', file);
-    return request<{ path: string; dataset_slug: string; status: 'imported' | 'unchanged'; cases: number; case_ids: string[] }>(
+    return request<{ path: string; dataset_slug: string; status: 'imported' | 'unchanged'; cases: number; case_ids: string[]; file_id: string; content_sha256: string }>(
       '/api/intake/file', { method: 'POST', body: data });
   },
+  bulkTriageFile: (id: string, data: { reviewer: string; note: string; expected_hash: string; verified: true }) =>
+    request<BulkTriageResult>(`/api/intake/files/${encodeURIComponent(id)}/triage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    }),
   importCsv: (collection: string, relativePath: string, file: File) => {
     const data = new FormData();
     data.append('collection', collection);

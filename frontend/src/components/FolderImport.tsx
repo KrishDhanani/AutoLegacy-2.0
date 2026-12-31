@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { api, type CsvImportJob } from '../api';
+import { BulkFileTriage } from './BulkFileTriage';
 
 type SelectedFile = { file: File; path: string };
+type ReviewableFile = { file_id: string; path: string; dataset_slug: string;
+  content_sha256: string; unreviewed_cases: number };
 type DirectoryReader = { readEntries: (success: (entries: BrowserEntry[]) => void, failure?: (error: Error) => void) => void };
 type BrowserEntry = {
   name: string; isFile: boolean; isDirectory: boolean;
@@ -45,6 +48,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
   const [result, setResult] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [csvJobs, setCsvJobs] = useState<CsvImportJob[]>(savedJobs);
+  const [reviewableFiles, setReviewableFiles] = useState<ReviewableFile[]>([]);
   const onImportedRef = useRef(onImported);
   onImportedRef.current = onImported;
 
@@ -123,7 +127,14 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
         } else {
           const outcome = await api.importSourceFile(collection.trim(), item.path, item.file);
           datasetSlug = outcome.dataset_slug;
-          if (outcome.status === 'imported') { imported++; cases += outcome.cases; }
+          if (outcome.status === 'imported') {
+            imported++; cases += outcome.cases;
+            setReviewableFiles(current => [...current.filter(file => file.file_id !== outcome.file_id), {
+              file_id: outcome.file_id, path: outcome.path,
+              dataset_slug: outcome.dataset_slug,
+              content_sha256: outcome.content_sha256, unreviewed_cases: outcome.cases,
+            }]);
+          }
           else unchanged++;
         }
       } catch (issue) {
@@ -155,8 +166,25 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
     {progress && <p role="status" className="folder-progress">{progress}</p>}
     {csvJobs.length > 0 && <div className="folder-selection" aria-label="CSV import progress"><strong>CSV imports</strong><ul>{csvJobs.map(job => <li key={job.id || `${job.dataset_slug}/${job.path}`}>
       {job.path}: {job.completed_rows} of {job.total_rows} rows · {job.status}
+      {job.status === 'complete' && job.unreviewed_cases > 0 && job.file_id && <BulkFileTriage fileId={job.file_id} path={job.path}
+        contentHash={job.content_sha256} count={job.unreviewed_cases} onTriaged={outcome => {
+          setCsvJobs(current => current.map(item => item.id === job.id ? {
+            ...item, unreviewed_cases: Math.max(0, item.unreviewed_cases - outcome.triaged),
+          } : item));
+          onImportedRef.current(job.dataset_slug);
+        }}/>}
       {job.error && <> · {job.error} <button type="button" className="text-button" onClick={() => setCsvJobs(current => current.filter(item => item.id !== job.id))}>Dismiss</button></>}
     </li>)}</ul></div>}
+    {reviewableFiles.filter(file => file.unreviewed_cases > 0).map(file => <div className="folder-selection" key={file.file_id}>
+      <strong>{file.path} imported</strong>
+      <BulkFileTriage fileId={file.file_id} path={file.path} contentHash={file.content_sha256}
+        count={file.unreviewed_cases} onTriaged={outcome => {
+          setReviewableFiles(current => current.map(item => item.file_id === file.file_id ? {
+            ...item, unreviewed_cases: Math.max(0, item.unreviewed_cases - outcome.triaged),
+          } : item));
+          onImportedRef.current(file.dataset_slug);
+        }}/>
+    </div>)}
     {result && <p role="status" className="folder-result">{result}</p>}
     {errors.length > 0 && <div className="form-error" role="alert"><strong>Some files need attention:</strong><ul>{errors.slice(0, 10).map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
   </section>;

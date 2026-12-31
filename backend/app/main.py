@@ -14,7 +14,7 @@ from app.config import load_settings
 from app.ollama import OllamaError
 from app.rag import RAG
 from app.capture import Capture, Transcriber
-from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, ExpertProfile, ExpertKnowledgeSummary, ExpertResolvedGap, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, InterviewInput, SaveKnowledge, KnowledgeReview, SourceCaseStatus, SourceCasePage, SourceCaseSummary, SourceCaseDetail, SourceCaseTriage, SourceCaseFieldCorrection, FileTextEdit
+from app.schemas import ChatRequest, ChatResponse, Knowledge, KnowledgeOption, Expert, ExpertCreate, ExpertProfile, ExpertKnowledgeSummary, ExpertResolvedGap, FeedbackInput, FeedbackReceipt, GapRecord, GapAction, InterviewInput, SaveKnowledge, KnowledgeReview, SourceCaseStatus, SourceCasePage, SourceCaseSummary, SourceCaseDetail, SourceCaseTriage, SourceCaseFieldCorrection, FileBulkTriage, FileTextEdit
 
 
 def create_app(settings=None, rag=None):
@@ -123,6 +123,12 @@ def create_app(settings=None, rag=None):
         require_source_store()
         from app.file_store import file_detail
         return file_detail(file_id)
+
+    @app.post('/api/intake/files/{file_id}/triage')
+    def bulk_triage_intake_file(file_id: str, request: FileBulkTriage):
+        require_source_store()
+        from app.file_store import bulk_triage_file
+        return bulk_triage_file(file_id, request)
 
     @app.put('/api/intake/files/{file_id}/text')
     async def edit_intake_text(file_id: str, request: FileTextEdit):

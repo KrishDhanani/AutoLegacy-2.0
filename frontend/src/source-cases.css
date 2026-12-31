@@ -38,6 +38,15 @@
 .uploaded-file-detail label { display:grid; gap:7px; color:#36505e; font-weight:700; font-size:13px; }
 .uploaded-file-detail textarea { width:100%; min-width:0; resize:vertical; border:1px solid #cddadd; border-radius:5px; background:#fff; color:#203943; padding:10px; font:inherit; font-weight:400; line-height:1.5; }
 .uploaded-file-detail button { justify-self:start; }
+.bulk-file-triage { margin-top:14px; padding:16px; border:1px solid #cddadd; border-radius:5px; background:#f6faf9; }
+.bulk-file-triage summary { cursor:pointer; color:#264657; font-weight:700; }
+.bulk-file-triage p { margin:12px 0; color:#536d77; line-height:1.5; }
+.bulk-file-triage form { display:grid; gap:12px; max-width:650px; }
+.bulk-file-triage form>label { display:grid; gap:6px; color:#36505e; font-weight:700; }
+.bulk-file-triage input:not([type='checkbox']),.bulk-file-triage textarea { width:100%; min-width:0; border:1px solid #cddadd; border-radius:5px; background:#fff; color:#203943; padding:10px; font:inherit; font-weight:400; }
+.bulk-file-triage form>.source-append { display:flex; align-items:flex-start; gap:9px; font-weight:400; }
+.bulk-file-triage form>.source-append input { width:auto; margin-top:4px; }
+.bulk-file-triage button { justify-self:start; }
 .folder-import h2 { margin:10px 0; font-family:'Barlow Condensed',sans-serif; font-size:clamp(30px,3vw,44px); text-transform:uppercase; }
 .folder-import>p { max-width:860px; color:#536d77; line-height:1.55; }
 .folder-import form { display:grid; gap:16px; max-width:960px; }

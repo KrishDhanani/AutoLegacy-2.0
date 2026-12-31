@@ -201,6 +201,34 @@ def test_folder_upload_extracts_unreviewed_evidence_and_skips_unchanged(postgres
         assert client.get('/api/knowledge/pending').json() == []
 
 
+def test_bulk_file_triage_records_each_decision_without_approving_knowledge(postgres_app):
+    app, _, _ = postgres_app
+    narrative = ('The 2020 GMC Terrain consumes oil. A mechanic diagnosed piston damage '
+                 'and said it requires engine replacement.')
+    with TestClient(app) as client:
+        imported = client.post('/api/intake/file', data={
+            'collection': 'Verified workshop archive', 'relative_path': 'reports/terrain.txt',
+        }, files={'file': ('terrain.txt', narrative.encode(), 'text/plain')}).json()
+        file_id = imported['file_id']
+        payload = {'reviewer': 'Workshop lead', 'note': 'Checked against signed work order',
+                   'expected_hash': imported['content_sha256'], 'verified': True}
+        assert client.post(f'/api/intake/files/{file_id}/triage', json={**payload, 'verified': False}).status_code == 422
+        assert client.post(f'/api/intake/files/{file_id}/triage', json={**payload, 'expected_hash': '0' * 64}).status_code == 409
+        first = client.post(f'/api/intake/files/{file_id}/triage', json=payload)
+        assert first.status_code == 200, first.text
+        assert first.json()['triaged'] == 1 and first.json()['unchanged'] == 0
+        case = client.get('/api/source-cases/' + imported['case_ids'][0]).json()
+        assert case['triage_status'] == 'reviewed' and case['triaged_by'] == 'Workshop lead'
+        assert client.post(f'/api/intake/files/{file_id}/triage', json=payload).json()['triaged'] == 0
+        with connect() as conn:
+            assert conn.execute('''
+                SELECT count(*) FROM source_case_triage_events WHERE source_case_id = %s
+            ''', (imported['case_ids'][0],)).fetchone()[0] == 1
+            assert conn.execute('''
+                SELECT count(*) FROM knowledge_records WHERE source_case_id = %s
+            ''', (imported['case_ids'][0],)).fetchone()[0] == 0
+
+
 def test_csv_import_runs_in_background_and_tracks_rows(postgres_app):
     app, _, _ = postgres_app
     csv_data = ('note\n"The GMC Terrain consumes oil; a mechanic diagnosed piston damage '

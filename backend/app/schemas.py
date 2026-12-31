@@ -243,6 +243,13 @@ class SourceCaseTriage(Model):
     note: str = Field(default='', max_length=2000)
 
 
+class FileBulkTriage(Model):
+    reviewer: str = Field(min_length=2, max_length=100)
+    note: str = Field(min_length=5, max_length=2000)
+    expected_hash: str = Field(min_length=64, max_length=64)
+    verified: Literal[True]
+
+
 class SourceCaseListItem(Model):
     id: str
     dataset_slug: str

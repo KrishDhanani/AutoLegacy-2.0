@@ -315,7 +315,8 @@ def ingest_file(*, collection: str, relative_path: str, data: bytes, ollama: Oll
     if expected_hash and (not previous or previous[0] != expected_hash):
         raise HTTPException(409, 'This file changed since you opened it. Reload before editing.')
     if previous and previous[0] == digest:
-        return {'path': path, 'dataset_slug': slug, 'status': 'unchanged', 'cases': 0, 'case_ids': []}
+        return {'path': path, 'dataset_slug': slug, 'status': 'unchanged', 'cases': 0,
+                'case_ids': [], 'file_id': file_id, 'content_sha256': digest}
     if previous and not replace_file_id:
         with connect() as conn:
             in_use = conn.execute('''
@@ -356,7 +357,8 @@ def ingest_file(*, collection: str, relative_path: str, data: bytes, ollama: Oll
         if expected_hash and (not existing or existing[0] != expected_hash):
             raise HTTPException(409, 'This file changed since you opened it. Reload before editing.')
         if existing and existing[0] == digest:
-            return {'path': path, 'dataset_slug': slug, 'status': 'unchanged', 'cases': 0, 'case_ids': []}
+            return {'path': path, 'dataset_slug': slug, 'status': 'unchanged', 'cases': 0,
+                    'case_ids': [], 'file_id': file_id, 'content_sha256': digest}
         if replace_file_id and not existing:
             raise HTTPException(404, 'Uploaded file not found')
         if existing:
@@ -392,4 +394,5 @@ def ingest_file(*, collection: str, relative_path: str, data: bytes, ollama: Oll
                 VALUES (%s, %s, %s, %s, %s, %s)
             ''', (case_id, slug, case_id, unit, Jsonb(fields), file_id))
     return {'path': path, 'dataset_slug': slug, 'status': 'imported', 'cases': len(extracted),
-            'case_ids': [item[0] for item in extracted]}
+            'case_ids': [item[0] for item in extracted],
+            'file_id': file_id, 'content_sha256': digest}

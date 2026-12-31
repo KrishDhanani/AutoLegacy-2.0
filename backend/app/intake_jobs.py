@@ -19,14 +19,17 @@ _model_slot = Semaphore(1)
 
 def _status(row):
     return {'id': row[0], 'dataset_slug': row[1], 'path': row[2], 'status': row[3],
-            'total_rows': row[4], 'completed_rows': row[5], 'error': row[6]}
+            'total_rows': row[4], 'completed_rows': row[5], 'error': row[6],
+            'file_id': row[7], 'content_sha256': row[8], 'unreviewed_cases': row[9]}
 
 
 def job_status(job_id):
     with connect() as conn:
         row = conn.execute('''
             SELECT j.id, f.dataset_slug, f.relative_path, j.status,
-                   j.total_units, j.completed_units, j.error
+                   j.total_units, j.completed_units, j.error, f.id, f.content_sha256,
+                   (SELECT count(*) FROM source_cases c WHERE c.ingested_file_id = f.id
+                    AND c.triage_status = 'unreviewed')
             FROM intake_jobs j JOIN ingested_files f ON f.id = j.ingested_file_id
             WHERE j.id = %s
         ''', (job_id,)).fetchone()
@@ -39,7 +42,9 @@ def recent_jobs():
     with connect() as conn:
         rows = conn.execute('''
             SELECT j.id, f.dataset_slug, f.relative_path, j.status,
-                   j.total_units, j.completed_units, j.error
+                   j.total_units, j.completed_units, j.error, f.id, f.content_sha256,
+                   (SELECT count(*) FROM source_cases c WHERE c.ingested_file_id = f.id
+                    AND c.triage_status = 'unreviewed')
             FROM intake_jobs j JOIN ingested_files f ON f.id = j.ingested_file_id
             ORDER BY j.created_at DESC LIMIT 10
         ''').fetchall()
@@ -96,11 +101,15 @@ def enqueue_csv(*, collection, relative_path, data, ollama,
             ''', (job_id,))
         elif not existing:
             if previous:
-                count = conn.execute('SELECT count(*) FROM source_cases WHERE ingested_file_id = %s',
-                                     (file_id,)).fetchone()[0]
+                count, unreviewed = conn.execute('''
+                    SELECT count(*), count(*) FILTER (WHERE triage_status = 'unreviewed')
+                    FROM source_cases WHERE ingested_file_id = %s
+                ''', (file_id,)).fetchone()
                 if count:
                     return {'id': None, 'dataset_slug': slug, 'path': path, 'status': 'complete',
-                            'total_rows': count, 'completed_rows': count, 'error': None}
+                            'total_rows': count, 'completed_rows': count, 'error': None,
+                            'file_id': file_id, 'content_sha256': digest,
+                            'unreviewed_cases': unreviewed}
             conn.execute('''
                 INSERT INTO intake_jobs (id, ingested_file_id, content_sha256, total_units)
                 VALUES (%s, %s, %s, %s)

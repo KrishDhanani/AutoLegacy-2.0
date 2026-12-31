@@ -12,19 +12,24 @@ def collections():
                    f.content_sha256, f.imported_at,
                    (SELECT count(*) FROM source_cases c WHERE c.ingested_file_id = f.id),
                    (SELECT count(*) FROM knowledge_records k JOIN source_cases c
-                    ON c.id = k.source_case_id WHERE c.ingested_file_id = f.id)
+                    ON c.id = k.source_case_id WHERE c.ingested_file_id = f.id),
+                   (SELECT count(*) FROM source_cases c WHERE c.ingested_file_id = f.id
+                    AND c.triage_status = 'unreviewed'),
+                   (SELECT j.status FROM intake_jobs j WHERE j.ingested_file_id = f.id
+                    ORDER BY j.created_at DESC LIMIT 1)
             FROM datasets d JOIN ingested_files f ON f.dataset_slug = d.slug
             WHERE d.data_type = 'company_document'
             ORDER BY d.name, f.relative_path
         ''').fetchall()
     result = {}
-    for slug, name, file_id, path, file_type, digest, imported_at, cases, records in rows:
+    for slug, name, file_id, path, file_type, digest, imported_at, cases, records, unreviewed, import_status in rows:
         item = result.setdefault(slug, {'slug': slug, 'name': name, 'files': []})
         item['files'].append({
             'id': file_id, 'path': path, 'file_type': file_type,
             'content_sha256': digest,
             'imported_at': imported_at.isoformat(), 'cases': cases,
-            'linked_records': records,
+            'linked_records': records, 'unreviewed_cases': unreviewed,
+            'import_status': import_status,
         })
     return list(result.values())
 
@@ -42,6 +47,47 @@ def file_detail(file_id):
     return {'id': row[0], 'dataset_slug': row[1], 'path': row[2],
             'file_type': row[3], 'content_sha256': row[4],
             'text_content': row[5] if row[3] != '.pdf' else None}
+
+
+def bulk_triage_file(file_id, request):
+    reviewer = request.reviewer.strip()
+    note = request.note.strip()
+    if not reviewer or not note:
+        raise HTTPException(422, 'Enter a reviewer name and why this file is verified')
+    with connect() as conn, conn.transaction():
+        file = conn.execute('''
+            SELECT f.content_sha256, f.relative_path
+            FROM ingested_files f JOIN datasets d ON d.slug = f.dataset_slug
+            WHERE f.id = %s AND d.data_type = 'company_document' FOR UPDATE OF f
+        ''', (file_id,)).fetchone()
+        if not file:
+            raise HTTPException(404, 'Uploaded file not found')
+        if file[0] != request.expected_hash:
+            raise HTTPException(409, 'This file changed since you opened it. Reload before bulk triage.')
+        unfinished = conn.execute('''
+            SELECT 1 FROM intake_jobs WHERE ingested_file_id = %s
+              AND status <> 'complete' LIMIT 1
+        ''', (file_id,)).fetchone()
+        if unfinished:
+            raise HTTPException(409, 'Finish or retry CSV extraction before bulk triage')
+        total = conn.execute('SELECT count(*) FROM source_cases WHERE ingested_file_id = %s',
+                             (file_id,)).fetchone()[0]
+        if total == 0:
+            raise HTTPException(409, 'This file has no extracted cases to triage')
+        changed = conn.execute('''
+            WITH updated AS (
+                UPDATE source_cases SET triage_status = 'reviewed', triaged_by = %s,
+                    triaged_at = now(), triage_note = %s
+                WHERE ingested_file_id = %s AND triage_status = 'unreviewed'
+                RETURNING id
+            )
+            INSERT INTO source_case_triage_events
+                (source_case_id, previous_status, next_status, reviewer, note)
+            SELECT id, 'unreviewed', 'reviewed', %s, %s FROM updated
+            RETURNING id
+        ''', (reviewer, note, file_id, reviewer, note)).fetchall()
+    return {'path': file[1], 'total_cases': total, 'triaged': len(changed),
+            'unchanged': total - len(changed)}
 
 
 def require_collection(conn, slug):
