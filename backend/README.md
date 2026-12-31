@@ -1,10 +1,8 @@
 # AutoLegacy backend
 
-The FastAPI backend stores structured automotive knowledge in JSON or PostgreSQL, retrieves approved records, and uses local Ollama models to produce answers with citations. It also handles expert profiles, interview extraction, review, knowledge gaps, and audio transcription.
+The FastAPI backend captures and reviews expert knowledge, retrieves approved records, and uses local Ollama models to prepare cited answers. It also transcribes audio and, in PostgreSQL mode, imports and triages source cases from datasets or uploaded company documents.
 
-The PostgreSQL 2.0 setup, import, and storage switch are described in [DATABASE.md](DATABASE.md). JSON remains the default storage mode until `STORAGE_BACKEND=postgres` is set locally.
-
-## Setup
+## Start the API
 
 From `backend/`, with Ollama installed and running:
 
@@ -17,31 +15,36 @@ ollama pull bge-m3:latest
 python -m uvicorn app.main:app --port 8000
 ```
 
-Copy `.env.example` to `.env` to change model names, paths, retrieval settings, or allowed frontend origins. Relative data paths are resolved from `backend/`. The `.env` file is ignored by Git.
+The API is at <http://127.0.0.1:8000>; its interactive documentation is at <http://127.0.0.1:8000/docs>. Copy `.env.example` to `.env` to change models, paths, retrieval options, CORS origins, or storage mode. Relative paths resolve from `backend/`, and `.env` is ignored by Git. The repository-root `./run-app.sh` starts the API and frontend together.
 
-The terminal interface is available with `python -m app.cli`; enter `exit` to stop it. Run `python -m app.cli index` to explicitly rebuild the embedding cache.
+## Storage and review boundary
 
-## Data and retrieval
+`STORAGE_BACKEND=json` is the default. It uses bundled synthetic knowledge in `data/knowledge_base.json` and a generated `data/embeddings.json` cache. New interviews begin as drafts, are submitted for review, and enter search only after approval.
 
-In the default JSON mode, `data/knowledge_base.json` is the active knowledge source. The bundled records are synthetic. New interviews are extracted as drafts, saved as pending records, and become searchable only after approval. `data/embeddings.json` is a generated cache that rebuilds when approved knowledge or the embedding model changes. PostgreSQL mode stores these records and vectors in the database; see [DATABASE.md](DATABASE.md).
+`STORAGE_BACKEND=postgres` enables PostgreSQL source cases, file collections, triage events, and pgvector retrieval. Set up and import data using [DATABASE.md](DATABASE.md) **before** switching. Imported owner complaints, industrial notes, and synthetic dialogue stay separate from approved knowledge. Triaging a source case does not approve an answer. A follow-up expert interview requires its own review and approval.
 
-By default, retrieval embeds the question with `bge-m3:latest`, ranks records by cosine distance, and sends relevant approved records to `qwen3.5:9b`. The answer includes source IDs. Unsupported questions can return “No information available.” The optional `hybrid` method combines dense and BM25 ranks; `QUERY_EXPANSION=llm` is experimental and off by default.
+Folder intake accepts `.txt`, `.md`, `.csv`, `.json`, and text-based `.pdf` files up to 2 MB each. It stores a copy, original text, relative path, source location, extracted fields, and supporting quotes. A text/PDF section or CSV/JSON row becomes a proposed case; a section containing multiple incidents needs manual review. Scanned PDFs require OCR, which is not yet included. Edits and replacements re-extract cases; deleting an upload removes its derived database records and links. Source-field corrections require an exact quote from the stored source. See [DATABASE.md](DATABASE.md) for deletion and import details.
 
-The local review queue records a reviewer name but has no user authentication or notifications. Gap reports support expert questions, reporter replies, notes, and resolution linked to approved knowledge. Use one backend process per data directory.
+## Search and citations
+
+By default, the backend embeds approved records and questions with `bge-m3:latest`, ranks them by cosine distance, and passes relevant records to `qwen3.5:9b`. It validates source IDs and can ask for clarification or abstain when evidence is insufficient. PostgreSQL mode uses pgvector and can propose a fuzzy match when normal retrieval finds no source. The optional JSON `hybrid` method combines dense and BM25 ranking; `QUERY_EXPANSION=llm` is experimental and off by default. PostgreSQL currently supports dense retrieval with expansion off.
+
+Citations identify approved records and their expert contributor. When an approved interview is linked to an uploaded source case, the response can also include the file name and recorded page or section. A file citation does not turn an unreviewed complaint into a confirmed diagnosis.
+
+The terminal interface is available with `python -m app.cli`; enter `exit` to stop it. Run `python -m app.cli index` to rebuild the JSON embedding cache. PostgreSQL import and index commands are in [DATABASE.md](DATABASE.md).
 
 ## Audio
 
-Audio transcription runs locally with faster-whisper (`tiny` model by default). The first use may download the model into ignored `.models/`. Supported uploads are WAV, MP3, M4A, WebM, Ogg, and MP4, up to 25 MB and five minutes. Temporary audio is removed after processing. See [AUDIO_PIPELINE.md](../AUDIO_PIPELINE.md) for the processing flow.
+Transcription runs locally with faster-whisper (`tiny` by default). First use may download the model into ignored `.models/`. Supported uploads are WAV, MP3, M4A, WebM, Ogg, and MP4, up to 25 MB and five minutes. Temporary audio is removed after processing. See [AUDIO_PIPELINE.md](../AUDIO_PIPELINE.md).
 
-## Evaluation and tests
-
-From `backend/`:
+## Checks
 
 ```sh
 python -m pytest -q
 python -m evaluate
+python -m evaluate --store postgres  # after PostgreSQL setup and indexing
 ```
 
-The 50 labeled questions in `evaluation/cases.json` measure known-case recall, correct abstentions, and exact source sets. This checks retrieval, not answer wording or diagnostic accuracy. To compare optional retrieval settings, use `python -m evaluate --method hybrid` or `python -m evaluate --expansion llm`. For generated answers and a manual evidence review file, use `python -m evaluate --answers`; add `--check-claims` for advisory quote matching. These commands write results under the ignored `evaluation/results/` directory.
+The 50 labeled questions measure known-case retrieval, correct abstentions, and exact source sets; they do not establish generated answer or repair accuracy. JSON tests use temporary files and fake model replies. PostgreSQL workflow tests need a separate test database as described in [DATABASE.md](DATABASE.md). For generated answers and a manual evidence review file, use `python -m evaluate --answers`; add `--check-claims` for advisory quote matching. Results go to ignored `evaluation/results/`.
 
-The JSON tests use temporary files and fake Ollama replies. PostgreSQL workflow tests use an isolated schema and a fake Ollama; instructions are in [DATABASE.md](DATABASE.md). See [API_CONTRACT.md](../API_CONTRACT.md) for endpoints and [SYSTEM_TEST_REPORT.md](../SYSTEM_TEST_REPORT.md) for the 1.0 system check.
+See [API_CONTRACT.md](../API_CONTRACT.md) for endpoints and [SYSTEM_TEST_REPORT.md](../SYSTEM_TEST_REPORT.md) for the 1.0 baseline.

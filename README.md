@@ -1,65 +1,31 @@
-# AutoLegacy
+# AutoLegacy 2.0
 
-AutoLegacy is a local automotive knowledge demo. It captures workshop interviews, extracts reviewable case records, and answers questions from approved records with source references. When evidence is missing, users can report a knowledge gap and work through clarification and review.
+AutoLegacy is a local-first automotive knowledge demo. It captures expert interviews, reviews them before they enter search, and answers workshop questions with citations to approved records. Imported documents and complaints stay in a separate case intake so reviewers can inspect what each source actually says.
 
-The current application builds on the improved **1.0 baseline** for AutoLegacy 2.0. PostgreSQL holds F-150, MaintNorm, and an initial NHTSA complaint batch in a common source-case format. The **Case intake** page accepts local folders of text, Markdown, CSV, JSON, and text-based PDFs, then links to a separate **Uploaded files** page where users can inspect folders, edit or replace files, and delete uploads together with their derived database records. The local model proposes fields with source quotes; a reviewer can correct and triage them, then link an automotive case to a separate expert interview. Approved answer citations show the related uploaded file and captured PDF page or section when one exists. Imported cases are not part of live search; the remaining gap-analysis work is described in [DATASET_PLAN.md](DATASET_PLAN.md).
+## What works today
 
-## Features
+- **Ask:** Search approved knowledge with BGE-M3 embeddings and a local Qwen model. Inspect cited records and contributors. The app can ask for clarification or decline when approved evidence is missing.
+- **Experts and interviews:** Browse profiles, capture text or audio, review extracted fields, and approve or reject records before search can cite them.
+- **Knowledge gaps:** Report missing knowledge, exchange clarification messages, and resolve a gap by linking an approved record.
+- **Case intake:** Import the F-150, MaintNorm, and NHTSA samples into PostgreSQL as unreviewed source cases. Upload local folders containing text, Markdown, CSV, JSON, or text-based PDFs. The local model proposes fields with supporting quotes; a reviewer can correct fields and record a triage decision.
+- **Uploaded files:** Browse and search stored folder copies on a separate page. Edit text files, replace files, or delete files, folders, and collections. Changes re-extract or remove derived database records. Original files on your computer are unaffected.
+- **Source provenance:** An approved interview linked to an uploaded case can cite its file name and captured PDF page or section alongside the expert record.
 
-- Ask questions against approved JSON records using BGE-M3 embeddings and a local Qwen model.
-- Inspect the records cited by an answer; unsupported questions can be declined.
-- Capture an expert interview as text or audio, then review and edit the extracted fields.
-- Approve or reject submitted records before they become searchable.
-- Report knowledge gaps, request clarification, and resolve a gap by linking approved knowledge.
-- Add expert profiles to the local directory.
-
-The bundled expert profiles and knowledge records are synthetic demonstration data. This application does not provide verified repair advice.
+Imported cases are **not approved answers**. The bundled experts and knowledge records are synthetic demonstration data; owner complaints and model-extracted fields do not establish a confirmed repair. The local demo uses reviewer names as audit labels and has no authentication.
 
 ## Run locally
 
-On macOS, install Python 3, Node.js/npm, and Ollama. From the repository root:
+Install Python 3, Node.js/npm, and Ollama on macOS. From the repository root:
 
 ```sh
-bash run-app.sh
+./run-app.sh
 ```
 
-The launcher creates a Python environment, installs missing dependencies, checks the configured Ollama models, and starts the backend and frontend. Model downloads may take time on the first run. Open <http://127.0.0.1:5173> and press Ctrl+C in the terminal to stop the app.
+The launcher creates the backend virtual environment, installs missing dependencies, starts Ollama if needed, downloads configured models if absent, and starts the backend and frontend. Open <http://127.0.0.1:5173>. Press Ctrl+C to stop them. Run `bash run-app.sh` if the script is not executable in your checkout.
 
-For separate services, create the Python environment and install dependencies first:
+The default `STORAGE_BACKEND=json` runs the interview and search demo. **Case intake and Uploaded files require PostgreSQL mode.** Follow [backend/DATABASE.md](backend/DATABASE.md) to create the database, import source cases, index approved knowledge, and set `STORAGE_BACKEND=postgres` in the ignored `backend/.env`. The launcher applies pending database migrations but does not import datasets automatically.
 
-```sh
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-ollama pull qwen3.5:9b
-ollama pull bge-m3:latest
-python -m uvicorn app.main:app --port 8000
-```
-
-In a second terminal:
-
-```sh
-cd frontend
-npm ci
-npm run dev
-```
-
-Ollama must be running for search answers and interview extraction. The backend also has a terminal interface: from `backend/`, run `python -m app.cli`.
-
-## Project layout
-
-| Path | Purpose |
-| --- | --- |
-| `backend/app/` | FastAPI endpoints, RAG retrieval, interview capture, and storage |
-| `backend/data/knowledge_base.json` | Bundled synthetic knowledge used by search |
-| `backend/evaluation/` | Labeled retrieval cases |
-| `backend/tests/` | Backend tests |
-| `frontend/src/` | React interface |
-| `API_CONTRACT.md` | HTTP endpoint documentation |
-| `AUDIO_PIPELINE.md` | Audio capture and transcription flow |
-
-Generated embeddings, local feedback, query logs, uploaded audio, and model files are ignored by Git. Search queries are written to the local ignored `backend/data/query_history.jsonl` for debugging.
+For separate backend and frontend processes, see [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md).
 
 ## Verification
 
@@ -67,16 +33,37 @@ Generated embeddings, local feedback, query logs, uploaded audio, and model file
 cd backend
 .venv/bin/python -m pytest -q
 .venv/bin/python -m evaluate
+.venv/bin/python -m evaluate --store postgres  # after PostgreSQL setup and indexing
 ```
 
 ```sh
 cd frontend
-npm run build
+npm ci
 npx tsc --noEmit
+npm run build
 ```
 
-The evaluation scores source retrieval on synthetic cases; it does not establish that generated answers are mechanically correct. See [SYSTEM_TEST_REPORT.md](SYSTEM_TEST_REPORT.md) for the 1.0 baseline and its limits.
+The 50 labeled questions measure source retrieval and abstention on the small synthetic knowledge set. They do not grade generated answer wording or automotive correctness. PostgreSQL workflow tests need a separate test database; see [backend/DATABASE.md](backend/DATABASE.md). The [1.0 system test report](SYSTEM_TEST_REPORT.md) records the earlier baseline.
 
-## Project history
+## What remains for 2.0
 
-AutoLegacy 1.0 was developed with a team. This repository is an independent continuation toward 2.0, with credit for the earlier work retained. The original frontend was imported from [Shreyasgowda6/AutoLegacy](https://github.com/Shreyasgowda6/AutoLegacy/tree/frontend) at commit `e5e3de2`. New 2.0 work should be identified separately from the team-built baseline.
+The common source-case format, folder intake, triage, and reviewed-knowledge boundary are in place. The next work is measured automatic gap detection across imported cases, targeted questions for missing evidence, a gap dashboard, historical replay evaluation, and expert-departure impact analysis. Larger asynchronous imports, OCR for scanned PDFs, and authenticated reviewer roles are also outstanding. See [DATASET_PLAN.md](DATASET_PLAN.md) for dataset provenance and [backend/DATABASE.md](backend/DATABASE.md) for database details.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `backend/app/` | FastAPI, retrieval, interview capture, source intake, and storage |
+| `backend/db/migrations/` | PostgreSQL schema migrations |
+| `backend/data/knowledge_base.json` | Bundled synthetic knowledge for the JSON demo |
+| `backend/evaluation/` | Labeled retrieval questions |
+| `backend/tests/` | Backend tests |
+| `frontend/src/` | React interface |
+| [API_CONTRACT.md](API_CONTRACT.md) | HTTP endpoint documentation |
+| [AUDIO_PIPELINE.md](AUDIO_PIPELINE.md) | Audio processing flow |
+
+Downloaded datasets, local uploads, embeddings, model files, query logs, and environment files are ignored by Git. Queries are logged locally to `backend/data/query_history.jsonl` by default.
+
+## Attribution
+
+AutoLegacy 1.0 was developed with a team. This repository continues that work independently toward 2.0. The original frontend was imported from [Shreyasgowda6/AutoLegacy](https://github.com/Shreyasgowda6/AutoLegacy/tree/frontend) at commit `e5e3de2`.
