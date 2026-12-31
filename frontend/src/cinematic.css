@@ -5,10 +5,10 @@ body,.app-shell { background:#efefeb; }
 button:disabled { cursor:not-allowed; }
 .topbar { top:-1px; height:76px; min-height:76px; padding:0 clamp(20px,4vw,70px); background:#101619; border-bottom:1px solid #ffffff22; box-shadow:none; }
 .brand { gap:11px; flex:none; }
-.brand-mark { width:34px; height:34px; border:1px solid #f1eee9; border-radius:3px; display:grid; place-items:center; font-family:'Barlow Condensed',sans-serif; font-size:26px; font-weight:800; line-height:1; position:relative; }
-.brand-mark span { position:absolute; color:#e3603f; font-size:9px; top:4px; right:3px; }
+.brand-mark { width:34px; height:34px; display:block; flex:none; }
+.brand-mark img { display:block; width:100%; height:100%; object-fit:contain; }
 .brand-word { display:block; font-family:'Barlow Condensed',sans-serif; font-size:24px; font-weight:800; letter-spacing:.4px; line-height:.9; }
-.brand-word>span { color:#e3603f; }
+.brand-word>span { color:#e86443; }
 .brand-word small { display:block; font-family:'DM Sans',sans-serif; font-size:7px; color:#afbab9; letter-spacing:2px; margin-top:7px; }
 .topbar nav { gap:clamp(8px,2vw,30px); }
 .topbar nav a { color:#d5dcdb; font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; border-radius:0; padding:28px 4px; }

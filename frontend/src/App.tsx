@@ -94,7 +94,7 @@ function App() {
   function openFeedback(kind: 'gap' | 'expert') { setFeedback(kind); }
   return <div className="app-shell">
     <header className="topbar">
-      <a className="brand" href="#home" aria-label="AutoLegacy home" onClick={event => { event.preventDefault(); navigate('home'); }}><span className="brand-mark" aria-hidden="true">A<span>✦</span></span><span className="brand-word">AUTO<span>LEGACY</span><small>KNOWLEDGE IN MOTION</small></span></a>
+      <a className="brand" href="#home" aria-label="AutoLegacy home" onClick={event => { event.preventDefault(); navigate('home'); }}><span className="brand-mark" aria-hidden="true"><img src="/favicon.svg" alt=""/></span><span className="brand-word">AUTO<span>LEGACY</span><small>KNOWLEDGE IN MOTION</small></span></a>
       <nav className={menuOpen ? 'open' : ''} aria-label="Main navigation">{[['home', 'Explore'], ['questions', 'Ask'], ['experts', 'Experts'], ['interview', 'Interview'], ['gaps', 'Knowledge gaps'], ['intake', 'Case intake'], ['about', 'About']].map(([target, label]) => <a key={target} href={`#${target}`} onClick={event => { event.preventDefault(); navigate(target); }}>{label}</a>)}</nav>
       <button className="nav-cta" onClick={() => navigate('questions')}>Ask a question <span aria-hidden="true">↗</span></button>
       <button className="menu-toggle" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><span/><span/><span/></button>
