@@ -9,6 +9,18 @@ from app.schemas import (SourceCaseDataset, SourceCaseDetail, SourceCaseLinkedKn
                          SourceCaseTriage, SourceCaseFieldCorrection)
 
 
+def resolve_reviewer(conn, expert_id, fallback_name):
+    if expert_id:
+        row = conn.execute('SELECT name FROM experts WHERE id = %s', (expert_id,)).fetchone()
+        if not row:
+            raise HTTPException(422, 'Select an expert from the interview expert list')
+        return row[0], expert_id
+    name = fallback_name.strip()
+    if not name:
+        raise HTTPException(422, 'Select an expert')
+    return name, None
+
+
 def summary():
     with connect() as conn:
         rows = conn.execute('''
@@ -67,7 +79,7 @@ def detail(case_id):
         row = conn.execute('''
             SELECT c.id, c.dataset_slug, c.source_record_id, d.data_type,
                    c.triage_status, c.source_url, c.raw_text, c.extracted_fields,
-                   c.triaged_by, c.triaged_at, c.triage_note
+                   c.triaged_by, c.triaged_at, c.triage_note, c.triaged_expert_id
             FROM source_cases c JOIN datasets d ON d.slug = c.dataset_slug
             WHERE c.id = %s
         ''', (case_id,)).fetchone()
@@ -84,7 +96,7 @@ def detail(case_id):
         data_type=row[3], triage_status=row[4], source_url=row[5],
         raw_text=row[6], fields=fields, triaged_by=row[8],
         triaged_at=row[9].isoformat() if row[9] else None,
-        triage_note=row[10], reported_problem=fields.get('reported_problem'),
+        triage_note=row[10], triaged_expert_id=row[11], reported_problem=fields.get('reported_problem'),
         vehicle_make=subject.get('make'), vehicle_model=subject.get('model'),
         linked_knowledge=[SourceCaseLinkedKnowledge(
             id=item[0], problem=item[1], review_status=item[2]) for item in linked],
@@ -92,32 +104,30 @@ def detail(case_id):
 
 
 def triage(case_id: str, request: SourceCaseTriage):
-    reviewer = request.reviewer.strip()
     note = request.note.strip()
-    if not reviewer:
-        raise HTTPException(422, 'Enter a reviewer name')
     if request.status in {'needs_review', 'rejected'} and not note:
         raise HTTPException(422, 'Add a reason for this triage decision')
     with connect() as conn:
         with conn.transaction():
+            reviewer, expert_id = resolve_reviewer(conn, request.reviewer_expert_id, request.reviewer)
             previous = conn.execute('''
-                SELECT triage_status, triaged_by, triage_note
+                SELECT triage_status, triaged_by, triage_note, triaged_expert_id
                 FROM source_cases WHERE id = %s FOR UPDATE
             ''', (case_id,)).fetchone()
             if not previous:
                 raise HTTPException(404, 'Source case not found')
-            if previous == (request.status, reviewer, note):
+            if previous == (request.status, reviewer, note, expert_id):
                 return detail(case_id)
             conn.execute('''
-                UPDATE source_cases
-                SET triage_status = %s, triaged_by = %s, triaged_at = now(), triage_note = %s
+                UPDATE source_cases SET triage_status = %s, triaged_by = %s,
+                    triaged_expert_id = %s, triaged_at = now(), triage_note = %s
                 WHERE id = %s
-            ''', (request.status, reviewer, note, case_id))
+            ''', (request.status, reviewer, expert_id, note, case_id))
             conn.execute('''
                 INSERT INTO source_case_triage_events (
-                    source_case_id, previous_status, next_status, reviewer, note
-                ) VALUES (%s, %s, %s, %s, %s)
-            ''', (case_id, previous[0], request.status, reviewer, note))
+                    source_case_id, previous_status, next_status, reviewer, note, reviewer_expert_id
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+            ''', (case_id, previous[0], request.status, reviewer, note, expert_id))
     return detail(case_id)
 
 
@@ -125,15 +135,13 @@ def correct_field(case_id: str, request: SourceCaseFieldCorrection):
     from app.folder_intake import QuotedValue, _supported
     name = request.field_name
     value = request.value.strip() if request.value else None
-    reviewer = request.reviewer.strip()
-    if not reviewer:
-        raise HTTPException(422, 'Enter a reviewer name')
     if value and not request.quote.strip():
         raise HTTPException(422, 'Select or paste an exact supporting quote from the source')
     array_fields = {'operating_conditions', 'tests_performed', 'observed_results'}
     if request.append and name not in array_fields:
         raise HTTPException(422, 'Append is only available for list fields')
     with connect() as conn, conn.transaction():
+        reviewer, expert_id = resolve_reviewer(conn, request.reviewer_expert_id, request.reviewer)
         row = conn.execute('''
             SELECT raw_text, extracted_fields FROM source_cases WHERE id = %s FOR UPDATE
         ''', (case_id,)).fetchone()
@@ -164,7 +172,7 @@ def correct_field(case_id: str, request: SourceCaseFieldCorrection):
                      (Jsonb(fields), case_id))
         conn.execute('''
             INSERT INTO source_case_field_events
-                (source_case_id, reviewer, field_name, previous_value, next_value, supporting_quote)
-            VALUES (%s, %s, %s, %s, %s, %s)
-        ''', (case_id, reviewer, name, Jsonb(previous), Jsonb(target[key]), quote.quote if quote else None))
+                (source_case_id, reviewer, reviewer_expert_id, field_name, previous_value, next_value, supporting_quote)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ''', (case_id, reviewer, expert_id, name, Jsonb(previous), Jsonb(target[key]), quote.quote if quote else None))
     return detail(case_id)

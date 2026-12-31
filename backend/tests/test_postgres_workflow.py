@@ -185,19 +185,20 @@ def test_folder_upload_extracts_unreviewed_evidence_and_skips_unchanged(postgres
         assert client.get('/api/source-cases', params={'dataset': outcome['dataset_slug']}).json()['total'] == 1
         invalid = client.post('/api/source-cases/' + outcome['case_ids'][0] + '/fields', json={
             'field_name': 'component', 'value': 'Engine', 'quote': 'a nonexistent phrase',
-            'reviewer': 'Tester', 'append': False,
+            'reviewer_expert_id': 'expert-01', 'append': False,
         })
         assert invalid.status_code == 422
         corrected = client.post('/api/source-cases/' + outcome['case_ids'][0] + '/fields', json={
             'field_name': 'component', 'value': 'Engine', 'quote': 'engine replacement',
-            'reviewer': 'Tester', 'append': False,
+            'reviewer_expert_id': 'expert-01', 'append': False,
         })
         assert corrected.status_code == 200 and corrected.json()['fields']['component'] == 'Engine'
         with connect() as conn:
             assert conn.execute('SELECT count(*) FROM source_case_field_events').fetchone()[0] == 1
+            assert conn.execute('SELECT reviewer_expert_id FROM source_case_field_events').fetchone()[0] == 'expert-01'
         assert upload(narrative + ' Changed again.').status_code == 409
         client.post('/api/source-cases/' + outcome['case_ids'][0] + '/triage',
-                    json={'status': 'reviewed', 'reviewer': 'Tester', 'note': ''})
+                    json={'status': 'reviewed', 'reviewer_expert_id': 'expert-01', 'note': ''})
         assert client.get('/api/knowledge/pending').json() == []
 
 
@@ -210,20 +211,26 @@ def test_bulk_file_triage_records_each_decision_without_approving_knowledge(post
             'collection': 'Verified workshop archive', 'relative_path': 'reports/terrain.txt',
         }, files={'file': ('terrain.txt', narrative.encode(), 'text/plain')}).json()
         file_id = imported['file_id']
-        payload = {'reviewer': 'Workshop lead', 'note': 'Checked against signed work order',
+        expert = client.get('/api/experts').json()[0]
+        payload = {'reviewer_expert_id': expert['id'], 'note': 'Checked against signed work order',
                    'expected_hash': imported['content_sha256'], 'verified': True}
         assert client.post(f'/api/intake/files/{file_id}/triage', json={**payload, 'verified': False}).status_code == 422
+        assert client.post(f'/api/intake/files/{file_id}/triage', json={**payload, 'reviewer_expert_id': 'missing'}).status_code == 422
         assert client.post(f'/api/intake/files/{file_id}/triage', json={**payload, 'expected_hash': '0' * 64}).status_code == 409
         first = client.post(f'/api/intake/files/{file_id}/triage', json=payload)
         assert first.status_code == 200, first.text
         assert first.json()['triaged'] == 1 and first.json()['unchanged'] == 0
         case = client.get('/api/source-cases/' + imported['case_ids'][0]).json()
-        assert case['triage_status'] == 'reviewed' and case['triaged_by'] == 'Workshop lead'
+        assert case['triage_status'] == 'reviewed' and case['triaged_by'] == expert['name']
+        assert case['triaged_expert_id'] == expert['id']
         assert client.post(f'/api/intake/files/{file_id}/triage', json=payload).json()['triaged'] == 0
         with connect() as conn:
             assert conn.execute('''
                 SELECT count(*) FROM source_case_triage_events WHERE source_case_id = %s
             ''', (imported['case_ids'][0],)).fetchone()[0] == 1
+            assert conn.execute('''
+                SELECT reviewer_expert_id FROM source_case_triage_events WHERE source_case_id = %s
+            ''', (imported['case_ids'][0],)).fetchone()[0] == expert['id']
             assert conn.execute('''
                 SELECT count(*) FROM knowledge_records WHERE source_case_id = %s
             ''', (imported['case_ids'][0],)).fetchone()[0] == 0

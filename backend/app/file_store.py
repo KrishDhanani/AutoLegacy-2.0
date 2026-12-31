@@ -50,11 +50,12 @@ def file_detail(file_id):
 
 
 def bulk_triage_file(file_id, request):
-    reviewer = request.reviewer.strip()
     note = request.note.strip()
-    if not reviewer or not note:
-        raise HTTPException(422, 'Enter a reviewer name and why this file is verified')
+    if not note:
+        raise HTTPException(422, 'Explain how this file was verified')
     with connect() as conn, conn.transaction():
+        from app.source_cases import resolve_reviewer
+        reviewer, expert_id = resolve_reviewer(conn, request.reviewer_expert_id, request.reviewer)
         file = conn.execute('''
             SELECT f.content_sha256, f.relative_path
             FROM ingested_files f JOIN datasets d ON d.slug = f.dataset_slug
@@ -77,15 +78,15 @@ def bulk_triage_file(file_id, request):
         changed = conn.execute('''
             WITH updated AS (
                 UPDATE source_cases SET triage_status = 'reviewed', triaged_by = %s,
-                    triaged_at = now(), triage_note = %s
+                    triaged_expert_id = %s, triaged_at = now(), triage_note = %s
                 WHERE ingested_file_id = %s AND triage_status = 'unreviewed'
                 RETURNING id
             )
             INSERT INTO source_case_triage_events
-                (source_case_id, previous_status, next_status, reviewer, note)
-            SELECT id, 'unreviewed', 'reviewed', %s, %s FROM updated
+                (source_case_id, previous_status, next_status, reviewer, note, reviewer_expert_id)
+            SELECT id, 'unreviewed', 'reviewed', %s, %s, %s FROM updated
             RETURNING id
-        ''', (reviewer, note, file_id, reviewer, note)).fetchall()
+        ''', (reviewer, expert_id, note, file_id, reviewer, note, expert_id)).fetchall()
     return {'path': file[1], 'total_cases': total, 'triaged': len(changed),
             'unchanged': total - len(changed)}
 

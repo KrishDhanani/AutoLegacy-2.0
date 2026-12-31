@@ -85,7 +85,7 @@ export type SourceCaseDetail = SourceCaseItem & {
     source_location?: { path: string; section: number; case: number; page?: number };
     missing_fields?: string[];
   };
-  triaged_by: string | null; triaged_at: string | null; triage_note: string;
+  triaged_by: string | null; triaged_expert_id: string | null; triaged_at: string | null; triage_note: string;
   linked_knowledge: { id: string; problem: string; review_status: 'pending' | 'approved' | 'rejected' }[];
 };
 
@@ -132,7 +132,7 @@ export const api = {
     return request<{ path: string; dataset_slug: string; status: 'imported' | 'unchanged'; cases: number; case_ids: string[]; file_id: string; content_sha256: string }>(
       '/api/intake/file', { method: 'POST', body: data });
   },
-  bulkTriageFile: (id: string, data: { reviewer: string; note: string; expected_hash: string; verified: true }) =>
+  bulkTriageFile: (id: string, data: { reviewer_expert_id: string; note: string; expected_hash: string; verified: true }) =>
     request<BulkTriageResult>(`/api/intake/files/${encodeURIComponent(id)}/triage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     }),
@@ -171,11 +171,11 @@ export const api = {
     return request<SourceCasePage>(`/api/source-cases?${params}`);
   },
   sourceCase: (id: string) => request<SourceCaseDetail>(`/api/source-cases/${encodeURIComponent(id)}`),
-  triageSourceCase: (id: string, data: { status: Exclude<SourceCaseStatus, 'unreviewed'>; reviewer: string; note: string }) =>
+  triageSourceCase: (id: string, data: { status: Exclude<SourceCaseStatus, 'unreviewed'>; reviewer_expert_id: string; note: string }) =>
     request<SourceCaseDetail>(`/api/source-cases/${encodeURIComponent(id)}/triage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     }),
-  correctSourceField: (id: string, data: { field_name: string; value: string | null; quote: string; reviewer: string; append: boolean }) =>
+  correctSourceField: (id: string, data: { field_name: string; value: string | null; quote: string; reviewer_expert_id: string; append: boolean }) =>
     request<SourceCaseDetail>(`/api/source-cases/${encodeURIComponent(id)}/fields`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     }),

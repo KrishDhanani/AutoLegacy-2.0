@@ -233,18 +233,21 @@ class SourceCaseFieldCorrection(Model):
                         'recommended_repair', 'repair']
     value: str | None = Field(default=None, max_length=2000)
     quote: str = Field(default='', max_length=2000)
-    reviewer: str = Field(min_length=2, max_length=100)
+    reviewer: str = Field(default='', max_length=100)
+    reviewer_expert_id: str | None = None
     append: bool = False
 
 
 class SourceCaseTriage(Model):
     status: Literal['needs_review', 'reviewed', 'rejected']
-    reviewer: str = Field(min_length=2, max_length=100)
+    reviewer: str = Field(default='', max_length=100)
+    reviewer_expert_id: str | None = None
     note: str = Field(default='', max_length=2000)
 
 
 class FileBulkTriage(Model):
-    reviewer: str = Field(min_length=2, max_length=100)
+    reviewer: str = Field(default='', max_length=100)
+    reviewer_expert_id: str | None = None
     note: str = Field(min_length=5, max_length=2000)
     expected_hash: str = Field(min_length=64, max_length=64)
     verified: Literal[True]
@@ -292,6 +295,7 @@ class SourceCaseDetail(SourceCaseListItem):
     raw_text: str
     fields: dict
     triaged_by: str | None = None
+    triaged_expert_id: str | None = None
     triaged_at: str | None = None
     triage_note: str
     linked_knowledge: list[SourceCaseLinkedKnowledge] = Field(default_factory=list)

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
-import { api, type CsvImportJob } from '../api';
+import { api, type CsvImportJob, type Expert } from '../api';
 import { BulkFileTriage } from './BulkFileTriage';
 
 type SelectedFile = { file: File; path: string };
@@ -48,6 +48,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
   const [result, setResult] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [csvJobs, setCsvJobs] = useState<CsvImportJob[]>(savedJobs);
+  const [experts, setExperts] = useState<Expert[]>([]);
   const [reviewableFiles, setReviewableFiles] = useState<ReviewableFile[]>([]);
   const onImportedRef = useRef(onImported);
   onImportedRef.current = onImported;
@@ -58,6 +59,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
 
   useEffect(() => {
     let active = true;
+    api.experts().then(items => { if (active) setExperts(items); }).catch(() => { /* Review controls remain unavailable. */ });
     api.csvImportJobs().then(jobs => {
       if (active) setCsvJobs(current => {
         const byId = new Map(current.map(job => [job.id, job]));
@@ -166,7 +168,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
     {progress && <p role="status" className="folder-progress">{progress}</p>}
     {csvJobs.length > 0 && <div className="folder-selection" aria-label="CSV import progress"><strong>CSV imports</strong><ul>{csvJobs.map(job => <li key={job.id || `${job.dataset_slug}/${job.path}`}>
       {job.path}: {job.completed_rows} of {job.total_rows} rows · {job.status}
-      {job.status === 'complete' && job.unreviewed_cases > 0 && job.file_id && <BulkFileTriage fileId={job.file_id} path={job.path}
+      {job.status === 'complete' && job.unreviewed_cases > 0 && job.file_id && <BulkFileTriage fileId={job.file_id} path={job.path} experts={experts}
         contentHash={job.content_sha256} count={job.unreviewed_cases} onTriaged={outcome => {
           setCsvJobs(current => current.map(item => item.id === job.id ? {
             ...item, unreviewed_cases: Math.max(0, item.unreviewed_cases - outcome.triaged),
@@ -177,7 +179,7 @@ export function FolderImport({ onImported }: { onImported: (datasetSlug: string)
     </li>)}</ul></div>}
     {reviewableFiles.filter(file => file.unreviewed_cases > 0).map(file => <div className="folder-selection" key={file.file_id}>
       <strong>{file.path} imported</strong>
-      <BulkFileTriage fileId={file.file_id} path={file.path} contentHash={file.content_sha256}
+      <BulkFileTriage fileId={file.file_id} path={file.path} contentHash={file.content_sha256} experts={experts}
         count={file.unreviewed_cases} onTriaged={outcome => {
           setReviewableFiles(current => current.map(item => item.file_id === file.file_id ? {
             ...item, unreviewed_cases: Math.max(0, item.unreviewed_cases - outcome.triaged),

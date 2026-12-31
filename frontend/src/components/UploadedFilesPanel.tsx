@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, type CsvImportJob, type UploadedCollection, type UploadedFile, type UploadedFileDetail } from '../api';
+import { api, type CsvImportJob, type Expert, type UploadedCollection, type UploadedFile, type UploadedFileDetail } from '../api';
 import { BulkFileTriage } from './BulkFileTriage';
 
 type Folder = { name: string; path: string; folders: Map<string, Folder>; files: UploadedFile[] };
@@ -43,6 +43,7 @@ function FolderItems({ node, collection, selectedId, choose, removeFolder, remov
 
 export function UploadedFilesPanel({ refresh, onChanged }: { refresh: number; onChanged: () => void }) {
   const [collections, setCollections] = useState<UploadedCollection[]>([]);
+  const [experts, setExperts] = useState<Expert[]>([]);
   const [selected, setSelected] = useState<UploadedFile | null>(null);
   const [detail, setDetail] = useState<UploadedFileDetail | null>(null);
   const [text, setText] = useState('');
@@ -55,6 +56,8 @@ export function UploadedFilesPanel({ refresh, onChanged }: { refresh: number; on
 
   useEffect(() => {
     let active = true;
+    api.experts().then(items => { if (active) setExperts(items); })
+      .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : 'Could not load experts.'); });
     api.uploadedCollections().then(items => { if (active) setCollections(items); })
       .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : 'Could not list uploaded files.'); });
     return () => { active = false; };
@@ -143,7 +146,7 @@ export function UploadedFilesPanel({ refresh, onChanged }: { refresh: number; on
       <h3>{selected.path}</h3>
       <p>{selected.cases} extracted case(s) · {selected.linked_records} linked record(s)</p>
       {detail && selected.unreviewed_cases > 0 && (selected.import_status === null || selected.import_status === 'complete') &&
-        <BulkFileTriage fileId={detail.id} path={detail.path} contentHash={detail.content_sha256}
+        <BulkFileTriage fileId={detail.id} path={detail.path} contentHash={detail.content_sha256} experts={experts}
           count={selected.unreviewed_cases} onTriaged={outcome => {
             setSelected(current => current ? { ...current, unreviewed_cases: Math.max(0, current.unreviewed_cases - outcome.triaged) } : null);
             onChanged();

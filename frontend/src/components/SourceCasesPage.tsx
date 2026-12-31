@@ -1,5 +1,5 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { api, type SourceCaseDetail, type SourceCasePage, type SourceCaseStatus, type SourceCaseSummary } from '../api';
+import { api, type Expert, type SourceCaseDetail, type SourceCasePage, type SourceCaseStatus, type SourceCaseSummary } from '../api';
 import { FolderImport } from './FolderImport';
 
 const PAGE_SIZE = 20;
@@ -42,7 +42,8 @@ export function SourceCasesPage({ openInterview, openUploads }: {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [reviewer, setReviewer] = useState('');
+  const [experts, setExperts] = useState<Expert[]>([]);
+  const [reviewerExpertId, setReviewerExpertId] = useState('');
   const [note, setNote] = useState('');
   const [editField, setEditField] = useState<EditableField>('reported_problem');
   const [editValue, setEditValue] = useState('');
@@ -50,6 +51,13 @@ export function SourceCasesPage({ openInterview, openUploads }: {
   const [appendField, setAppendField] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.experts().then(items => { if (active) setExperts(items); })
+      .catch(issue => { if (active) setError(issue instanceof Error ? issue.message : 'Could not load experts.'); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -72,7 +80,7 @@ export function SourceCasesPage({ openInterview, openUploads }: {
     setSelected(null); setDetailLoading(true); setError(''); setNotice('');
     try {
       const item = await api.sourceCase(id);
-      setSelected(item); setNote(item.triage_note);
+      setSelected(item); setNote(item.triage_note); setReviewerExpertId(item.triaged_expert_id || '');
       setEditField('reported_problem'); setEditValue(existingValue(item.fields, 'reported_problem'));
       setEditQuote(item.fields.field_evidence?.reported_problem?.[0] || ''); setAppendField(false);
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Could not open this case.'); }
@@ -80,12 +88,12 @@ export function SourceCasesPage({ openInterview, openUploads }: {
   }
 
   async function triage(next: 'needs_review' | 'reviewed' | 'rejected') {
-    if (!selected || !reviewer.trim()) { setError('Enter your reviewer name before deciding.'); return; }
+    if (!selected || !reviewerExpertId) { setError('Select an expert before deciding.'); return; }
     if (next !== 'reviewed' && !note.trim()) { setError('Add a reason for this decision.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       const updated = await api.triageSourceCase(selected.id, {
-        status: next, reviewer: reviewer.trim(), note: note.trim(),
+        status: next, reviewer_expert_id: reviewerExpertId, note: note.trim(),
       });
       setSelected(updated);
       setNotice(`${updated.source_record_id} marked ${statusNames[next].toLowerCase()}. This decision does not approve an answer.`);
@@ -96,12 +104,12 @@ export function SourceCasesPage({ openInterview, openUploads }: {
 
   async function correctField(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || !reviewer.trim()) { setError('Enter your reviewer name before correcting a field.'); return; }
+    if (!selected || !reviewerExpertId) { setError('Select an expert before correcting a field.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       const updated = await api.correctSourceField(selected.id, {
         field_name: editField, value: editValue.trim() || null, quote: editQuote.trim(),
-        reviewer: reviewer.trim(), append: appendField,
+        reviewer_expert_id: reviewerExpertId, append: appendField,
       });
       setSelected(updated); setNotice(`${fieldNames[editField]} correction saved with its source quote.`);
       setRefresh(value => value + 1);
@@ -124,7 +132,7 @@ export function SourceCasesPage({ openInterview, openUploads }: {
     <section className="hero"><p className="eyebrow">Source case intake</p><h1>Review the evidence<br/>before it becomes knowledge.</h1><p>Imported complaints, notes, and synthetic dialogue stay separate from approved answers. Inspect what each source actually says, then record what needs follow-up.</p></section>
     <FolderImport onImported={slug => { setDataset(slug); setStatus('unreviewed'); setOffset(0); setSelected(null); setRefresh(value => value + 1); }}/>
     <div className="uploads-location"><div><strong>Manage uploaded folders and files</strong><p>View every collection, open its folders, edit or replace a file, and remove uploads on the Uploaded files page.</p></div><button type="button" className="secondary" onClick={openUploads}>View uploaded files →</button></div>
-    <div className="source-intro"><p>Triaging a case means you inspected it. An expert interview still requires a separate approval before search can cite it.</p><span>Local demo: reviewer names are audit labels, not authentication.</span></div>
+    <div className="source-intro"><p>Triaging a case means you inspected it. An expert interview still requires a separate approval before search can cite it.</p><span>Local demo: selecting an expert records attribution; it is not authentication.</span></div>
     {summary && <div className="source-stats" aria-label="Source case counts">
       <div><strong>{summary.total.toLocaleString()}</strong><span>Source cases</span></div>
       {(['unreviewed', 'needs_review', 'reviewed', 'rejected'] as const).map(key =>
@@ -183,13 +191,13 @@ export function SourceCasesPage({ openInterview, openUploads }: {
           {selected.source_url && <a className="source-provenance" href={selected.source_url} target="_blank" rel="noopener noreferrer">Open source reference ↗</a>}
           {selected.linked_knowledge.length > 0 && <div className="source-linked"><strong>Linked interview records</strong>{selected.linked_knowledge.map(record => <p key={record.id}>{record.problem} · {record.review_status}</p>)}</div>}
           <div className="source-triage"><h3>Record your decision</h3><p>This changes the source case’s triage status only. It never approves a repair answer.</p>
-            <label>Reviewer name<input value={reviewer} maxLength={100} onChange={event => setReviewer(event.target.value)} placeholder="Your name"/></label>
+            <label>Reviewing expert<select value={reviewerExpertId} onChange={event => setReviewerExpertId(event.target.value)}><option value="">Select an expert</option>{experts.map(expert => <option key={expert.id} value={expert.id}>{expert.name}{expert.synthetic ? ' (demo)' : ''}</option>)}</select></label>
             <form className="source-correction" onSubmit={correctField}><h3>Correct an extracted field</h3><p>Use a quote copied from the original source. Your correction is recorded separately from the model extraction.</p>
               <label>Field<select value={editField} onChange={event => { const name = event.target.value as EditableField; setEditField(name); setEditValue(existingValue(selected.fields, name)); setEditQuote(selected.fields.field_evidence?.[name]?.[0] || ''); setAppendField(false); }}>{editableFields.map(name => <option value={name} key={name}>{fieldNames[name]}</option>)}</select></label>
               <label>Correct value<input value={editValue} maxLength={2000} onChange={event => setEditValue(event.target.value)} placeholder="Leave blank to clear this field"/></label>
               <label>Exact supporting quote<textarea value={editQuote} maxLength={2000} rows={2} onChange={event => setEditQuote(event.target.value)} placeholder="Paste the words from the source that support this value"/></label>
               {listFields.has(editField) && <label className="source-append"><input type="checkbox" checked={appendField} onChange={event => setAppendField(event.target.checked)}/> Add this as another item</label>}
-              <button className="secondary" disabled={busy || !reviewer.trim()}>Save correction</button>
+              <button className="secondary" disabled={busy || !reviewerExpertId}>Save correction</button>
             </form>
             <label>Reason or missing detail<textarea value={note} maxLength={2000} rows={3} onChange={event => setNote(event.target.value)} placeholder="What evidence is missing, or why should this case be set aside?"/></label>
             <div className="source-triage-actions"><button className="secondary" disabled={busy} onClick={() => triage('needs_review')}>Needs expert detail</button><button className="primary" disabled={busy} onClick={() => triage('reviewed')}>Mark triaged</button><button className="secondary" disabled={busy} onClick={() => triage('rejected')}>Reject source</button></div>

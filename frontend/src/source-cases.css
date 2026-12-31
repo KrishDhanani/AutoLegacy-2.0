@@ -43,7 +43,7 @@
 .bulk-file-triage p { margin:12px 0; color:#536d77; line-height:1.5; }
 .bulk-file-triage form { display:grid; gap:12px; max-width:650px; }
 .bulk-file-triage form>label { display:grid; gap:6px; color:#36505e; font-weight:700; }
-.bulk-file-triage input:not([type='checkbox']),.bulk-file-triage textarea { width:100%; min-width:0; border:1px solid #cddadd; border-radius:5px; background:#fff; color:#203943; padding:10px; font:inherit; font-weight:400; }
+.bulk-file-triage input:not([type='checkbox']),.bulk-file-triage textarea,.bulk-file-triage select { width:100%; min-width:0; border:1px solid #cddadd; border-radius:5px; background:#fff; color:#203943; padding:10px; font:inherit; font-weight:400; }
 .bulk-file-triage form>.source-append { display:flex; align-items:flex-start; gap:9px; font-weight:400; }
 .bulk-file-triage form>.source-append input { width:auto; margin-top:4px; }
 .bulk-file-triage button { justify-self:start; }
